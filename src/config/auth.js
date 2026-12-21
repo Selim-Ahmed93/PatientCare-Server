@@ -14,7 +14,7 @@ export const createAuth = () => {
 
     secret: env.BETTER_AUTH_SECRET,
 
-    trustedOrigins: [env.FRONTEND_URL],
+  trustedOrigins: [env.FRONTEND_URL],
 
     // Email and Password Authentication
     emailAndPassword: {
@@ -23,7 +23,9 @@ export const createAuth = () => {
       maxPasswordLength: 128,
       autoSignIn: true,
     },
-
+      advanced: {
+  useSecureCookies: env.NODE_ENV === "production",
+},
     // Google OAuth Authentication
     socialProviders: {
       google: {
@@ -70,22 +72,34 @@ export const createAuth = () => {
 
     // User Role and Account Status
     user: {
-      additionalFields: {
-        role: {
-          type: "string",
-          required: false,
-          defaultValue: "USER",
-          input: false,
-        },
-
-        status: {
-          type: "string",
-          required: false,
-          defaultValue: "ACTIVE",
-          input: false,
-        },
-      },
+  additionalFields: {
+    role: {
+      type: "string",
+      required: false,
+      defaultValue: "USER",
+      input: false,
     },
+
+    status: {
+      type: "string",
+      required: false,
+      defaultValue: "ACTIVE",
+      input: false,
+    },
+
+    phone: {
+      type: "string",
+      required: false,
+      input: true,
+    },
+
+    bio: {
+      type: "string",
+      required: false,
+      input: true,
+    },
+  },
+},
 
     // Session Configuration
     session: {
