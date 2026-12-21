@@ -9,6 +9,7 @@ import healthRoutes from "./routes/health.routes.js";
 import { notFoundHandler } from "./middlewares/not-found.middleware.js";
 import { errorHandler } from "./middlewares/error.middleware.js";
 import createAuthRoutes from "./routes/auth.routes.js";
+import createDepartmentRoutes from "./routes/department.routes.js";
 
 export const createApp = (auth) => {
   const app = express();
@@ -49,6 +50,9 @@ export const createApp = (auth) => {
 
   // Authentication and user routes
 app.use("/api/v1/auth", createAuthRoutes(auth));
+
+// Department management routes
+app.use("/api/v1/departments", createDepartmentRoutes(auth));
 
   // Error handling
   app.use(notFoundHandler);
