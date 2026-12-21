@@ -7,6 +7,7 @@ import {
 
 import { initializeCollections } from "./database/collections.js";
 import { createDatabaseIndexes } from "./database/indexes.js";
+import { seedDepartments } from "./database/seeds/departments.seed.js";
 
 import { createAuth } from "./config/auth.js";
 import { createApp } from "./app.js";
@@ -16,22 +17,25 @@ let isShuttingDown = false;
 
 const startServer = async () => {
   try {
-    // Step 1: Connect MongoDB
+    // Step 1: Connect to MongoDB
     await connectDatabase();
 
     // Step 2: Initialize application collections
     await initializeCollections();
 
-    // Step 3: Create application indexes
+    // Step 3: Create application database indexes
     await createDatabaseIndexes();
 
-    // Step 4: Initialize BetterAuth
+    // Step 4: Seed initial medical departments
+    await seedDepartments();
+
+    // Step 5: Initialize BetterAuth
     const auth = createAuth();
 
-    // Step 5: Create Express application
+    // Step 6: Create Express application
     const app = createApp(auth);
 
-    // Step 6: Start Express server
+    // Step 7: Start Express server
     server = app.listen(env.PORT, () => {
       console.log("----------------------------------");
       console.log("PatientCare Backend Started");
@@ -40,6 +44,7 @@ const startServer = async () => {
       console.log("Database: Connected");
       console.log("Collections: Initialized");
       console.log("Indexes: Initialized");
+      console.log("Departments: Seeded");
       console.log("BetterAuth: Initialized");
       console.log("Express: Ready");
       console.log("----------------------------------");
@@ -47,12 +52,15 @@ const startServer = async () => {
   } catch (error) {
     console.error("Server startup failed:", error);
 
-    await closeDatabase().catch(() => {});
+    await closeDatabase().catch((closeError) => {
+      console.error("Database shutdown failed:", closeError);
+    });
 
     process.exit(1);
   }
 };
 
+// Graceful server shutdown
 const shutdown = async (signal) => {
   if (isShuttingDown) return;
 
@@ -61,17 +69,29 @@ const shutdown = async (signal) => {
   console.log(`${signal} received. Shutting down...`);
 
   if (server) {
-    server.close(async () => {
-      await closeDatabase();
-      process.exit(0);
+    server.close(async (error) => {
+      if (error) {
+        console.error("HTTP server shutdown failed:", error);
+      }
+
+      await closeDatabase().catch((closeError) => {
+        console.error("Database shutdown failed:", closeError);
+      });
+
+      process.exit(error ? 1 : 0);
     });
   } else {
-    await closeDatabase();
+    await closeDatabase().catch((error) => {
+      console.error("Database shutdown failed:", error);
+    });
+
     process.exit(0);
   }
 };
 
+// Process termination handlers
 process.once("SIGINT", () => shutdown("SIGINT"));
 process.once("SIGTERM", () => shutdown("SIGTERM"));
 
+// Start application
 startServer();
