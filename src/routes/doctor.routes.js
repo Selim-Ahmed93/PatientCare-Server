@@ -10,6 +10,14 @@ import { authenticate } from "../middlewares/auth.middleware.js";
 import { authorize } from "../middlewares/role.middleware.js";
 
 import { USER_ROLES } from "../constants/roles.js";
+import {
+  submitVerificationDocument,
+  getMyVerificationStatus,
+} from "../controllers/doctor-verification.controller.js";
+
+import {
+  parseVerificationDocumentUpload,
+} from "../middlewares/verification-upload.middleware.js";
 
 const createDoctorRoutes = (auth) => {
   const router = Router();
@@ -26,6 +34,16 @@ const createDoctorRoutes = (auth) => {
   router.post("/me", createMyDoctorProfile);
 
   router.patch("/me", updateMyDoctorProfile);
+  router.post(
+  "/me/verification-documents",
+  parseVerificationDocumentUpload,
+  submitVerificationDocument
+);
+
+router.get(
+  "/me/verification-status",
+  getMyVerificationStatus
+);
 
   return router;
 };
