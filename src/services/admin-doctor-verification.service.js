@@ -1,0 +1,448 @@
+import { ObjectId } from "mongodb";
+
+import { getDatabase, getMongoClient } from "../config/database.js";
+import { COLLECTIONS } from "../database/collection-names.js";
+import { USER_ROLES, ACCOUNT_STATUS } from "../constants/roles.js";
+
+import {
+  createVerificationDocumentViewUrl,
+} from "./verification-storage.service.js";
+
+const db = () => getDatabase();
+
+const doctorProfiles = () =>
+  db().collection(COLLECTIONS.DOCTOR_PROFILES);
+
+const users = () => db().collection("user");
+
+const auditLogs = () =>
+  db().collection(COLLECTIONS.ADMIN_AUDIT_LOGS);
+
+const createError = (message, statusCode = 400) => {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+};
+
+const validateDoctorId = (doctorId) => {
+  if (!ObjectId.isValid(doctorId)) {
+    throw createError("Invalid doctor ID.", 400);
+  }
+
+  return new ObjectId(doctorId);
+};
+
+const createAuditLog = ({
+  adminId,
+  action,
+  doctorId,
+  before,
+  after,
+  reason,
+}) => ({
+  adminId,
+  action,
+  targetType: "DOCTOR_PROFILE",
+  targetId: doctorId,
+  before,
+  after,
+  reason: reason || null,
+  createdAt: new Date(),
+});
+
+export const getPendingDoctorApplications = async ({
+  page = 1,
+  limit = 10,
+} = {}) => {
+  const safePage = Math.max(1, Number(page) || 1);
+  const safeLimit = Math.min(50, Math.max(1, Number(limit) || 10));
+
+  const filter = {
+    verificationStatus: "PENDING",
+  };
+
+  const [applications, total] = await Promise.all([
+    doctorProfiles()
+      .find(filter, {
+        projection: {
+          userId: 1,
+          professionalTitle: 1,
+          specialization: 1,
+          departmentId: 1,
+          qualifications: 1,
+          experienceYears: 1,
+          clinicName: 1,
+          location: 1,
+          verificationStatus: 1,
+          accountStatus: 1,
+          createdAt: 1,
+          verificationDocuments: 1,
+        },
+      })
+      .sort({ createdAt: 1 })
+      .skip((safePage - 1) * safeLimit)
+      .limit(safeLimit)
+      .toArray(),
+
+    doctorProfiles().countDocuments(filter),
+  ]);
+
+  return {
+    applications: applications.map((application) => ({
+      ...application,
+      verificationDocumentCount:
+        application.verificationDocuments?.length || 0,
+      verificationDocuments: undefined,
+    })),
+    pagination: {
+      page: safePage,
+      limit: safeLimit,
+      total,
+      totalPages: Math.ceil(total / safeLimit),
+    },
+  };
+};
+
+export const getDoctorVerificationDetails = async (doctorId) => {
+  const _id = validateDoctorId(doctorId);
+
+  const profile = await doctorProfiles().findOne({ _id });
+
+  if (!profile) {
+    throw createError("Doctor application not found.", 404);
+  }
+
+  const user = await users().findOne(
+    { _id: profile.userId },
+    {
+      projection: {
+        _id: 1,
+        name: 1,
+        email: 1,
+        role: 1,
+        status: 1,
+      },
+    }
+  );
+
+  if (!user) {
+    throw createError("Associated user account not found.", 404);
+  }
+
+  const department = await db()
+    .collection(COLLECTIONS.DEPARTMENTS)
+    .findOne(
+      { _id: profile.departmentId },
+      { projection: { name: 1, slug: 1 } }
+    );
+
+  const documents = await Promise.all(
+    (profile.verificationDocuments || []).map(async (document) => ({
+      documentType: document.documentType,
+      uploadedAt: document.uploadedAt,
+      viewUrl: await createVerificationDocumentViewUrl(
+        document.documentUrl
+      ),
+    }))
+  );
+
+  return {
+    profile: {
+      ...profile,
+      verificationDocuments: documents,
+    },
+    user,
+    department,
+  };
+};
+
+const updateDoctorStatus = async ({
+  doctorId,
+  adminId,
+  action,
+  reason,
+}) => {
+  const _id = validateDoctorId(doctorId);
+  const client = getMongoClient();
+  const session = client.startSession();
+
+  let result;
+
+  try {
+    await session.withTransaction(async () => {
+      const profile = await doctorProfiles().findOne(
+        { _id },
+        { session }
+      );
+
+      if (!profile) {
+        throw createError("Doctor application not found.", 404);
+      }
+
+      const user = await users().findOne(
+        { _id: profile.userId },
+        { session }
+      );
+
+      if (!user) {
+        throw createError("Associated user account not found.", 404);
+      }
+
+      const now = new Date();
+
+      let profileUpdate;
+      let userUpdate;
+      let expectedVerificationStatus;
+      let expectedAccountStatus;
+      let nextVerificationStatus = profile.verificationStatus;
+      let nextAccountStatus = profile.accountStatus;
+      let nextRole = user.role;
+      let nextUserStatus = user.status;
+
+      switch (action) {
+        case "APPROVE":
+          if (
+            profile.verificationStatus !== "PENDING" ||
+            profile.accountStatus !== ACCOUNT_STATUS.ACTIVE
+          ) {
+            throw createError(
+              "Only active pending applications can be approved.",
+              409
+            );
+          }
+
+          expectedVerificationStatus = "PENDING";
+          expectedAccountStatus = ACCOUNT_STATUS.ACTIVE;
+
+          nextVerificationStatus = "APPROVED";
+          nextRole = USER_ROLES.OPERATOR;
+          nextUserStatus = ACCOUNT_STATUS.ACTIVE;
+
+          profileUpdate = {
+            verificationStatus: "APPROVED",
+            isVerified: true,
+            reviewedBy: adminId,
+            reviewedAt: now,
+            updatedAt: now,
+          };
+
+          userUpdate = {
+            role: USER_ROLES.OPERATOR,
+            status: ACCOUNT_STATUS.ACTIVE,
+            updatedAt: now,
+          };
+
+          break;
+
+        case "REJECT":
+          if (profile.verificationStatus !== "PENDING") {
+            throw createError(
+              "Only pending applications can be rejected.",
+              409
+            );
+          }
+
+          if (!reason || reason.trim().length < 3) {
+            throw createError(
+              "A rejection reason is required.",
+              400
+            );
+          }
+
+          expectedVerificationStatus = "PENDING";
+          expectedAccountStatus = profile.accountStatus;
+
+          nextVerificationStatus = "REJECTED";
+
+          profileUpdate = {
+            verificationStatus: "REJECTED",
+            isVerified: false,
+            rejectionReason: reason.trim(),
+            reviewedBy: adminId,
+            reviewedAt: now,
+            updatedAt: now,
+          };
+
+          userUpdate = {
+            updatedAt: now,
+          };
+
+          break;
+
+        case "SUSPEND":
+          if (
+            profile.verificationStatus !== "APPROVED" ||
+            profile.accountStatus !== ACCOUNT_STATUS.ACTIVE
+          ) {
+            throw createError(
+              "Only active approved doctors can be suspended.",
+              409
+            );
+          }
+
+          expectedVerificationStatus = "APPROVED";
+          expectedAccountStatus = ACCOUNT_STATUS.ACTIVE;
+
+          nextAccountStatus = ACCOUNT_STATUS.SUSPENDED;
+          nextUserStatus = ACCOUNT_STATUS.SUSPENDED;
+
+          profileUpdate = {
+            accountStatus: ACCOUNT_STATUS.SUSPENDED,
+            suspensionReason: reason?.trim() || null,
+            suspendedBy: adminId,
+            suspendedAt: now,
+            updatedAt: now,
+          };
+
+          userUpdate = {
+            status: ACCOUNT_STATUS.SUSPENDED,
+            updatedAt: now,
+          };
+
+          break;
+
+        case "REACTIVATE":
+          if (
+            profile.verificationStatus !== "APPROVED" ||
+            profile.accountStatus !== ACCOUNT_STATUS.SUSPENDED
+          ) {
+            throw createError(
+              "Only suspended approved doctors can be reactivated.",
+              409
+            );
+          }
+
+          expectedVerificationStatus = "APPROVED";
+          expectedAccountStatus = ACCOUNT_STATUS.SUSPENDED;
+
+          nextAccountStatus = ACCOUNT_STATUS.ACTIVE;
+          nextUserStatus = ACCOUNT_STATUS.ACTIVE;
+
+          profileUpdate = {
+            accountStatus: ACCOUNT_STATUS.ACTIVE,
+            suspensionReason: null,
+            reactivatedBy: adminId,
+            reactivatedAt: now,
+            updatedAt: now,
+          };
+
+          userUpdate = {
+            status: ACCOUNT_STATUS.ACTIVE,
+            updatedAt: now,
+          };
+
+          break;
+
+        default:
+          throw createError("Invalid doctor action.", 400);
+      }
+
+      const profileResult = await doctorProfiles().updateOne(
+        {
+          _id,
+          verificationStatus: expectedVerificationStatus,
+          accountStatus: expectedAccountStatus,
+        },
+        {
+          $set: profileUpdate,
+        },
+        { session }
+      );
+
+      if (profileResult.modifiedCount !== 1) {
+        throw createError(
+          "Doctor profile was changed by another operation.",
+          409
+        );
+      }
+
+      const userResult = await users().updateOne(
+        { _id: profile.userId },
+        {
+          $set: userUpdate,
+        },
+        { session }
+      );
+
+      if (userResult.matchedCount !== 1) {
+        throw createError(
+          "Could not update the associated user account.",
+          409
+        );
+      }
+
+      const auditActions = {
+  APPROVE: "DOCTOR_APPROVED",
+  REJECT: "DOCTOR_REJECTED",
+  SUSPEND: "DOCTOR_SUSPENDED",
+  REACTIVATE: "DOCTOR_REACTIVATED",
+};
+
+const auditAction = auditActions[action];
+
+      const auditLog = createAuditLog({
+        adminId,
+        action: auditAction,
+        doctorId: _id,
+        before: {
+          verificationStatus: profile.verificationStatus,
+          accountStatus: profile.accountStatus,
+          role: user.role,
+          userStatus: user.status,
+        },
+        after: {
+          verificationStatus: nextVerificationStatus,
+          accountStatus: nextAccountStatus,
+          role: nextRole,
+          userStatus: nextUserStatus,
+        },
+        reason,
+      });
+
+      await auditLogs().insertOne(auditLog, { session });
+
+      result = {
+        doctorId: _id,
+        action,
+        verificationStatus: nextVerificationStatus,
+        accountStatus: nextAccountStatus,
+        role: nextRole,
+        userStatus: nextUserStatus,
+      };
+    });
+
+    return result;
+  } finally {
+    await session.endSession();
+  }
+};
+
+export const approveDoctor = (doctorId, adminId) =>
+  updateDoctorStatus({
+    doctorId,
+    adminId,
+    action: "APPROVE",
+  });
+
+export const rejectDoctor = (doctorId, adminId, reason) =>
+  updateDoctorStatus({
+    doctorId,
+    adminId,
+    action: "REJECT",
+    reason,
+  });
+
+export const suspendDoctor = (doctorId, adminId, reason) =>
+  updateDoctorStatus({
+    doctorId,
+    adminId,
+    action: "SUSPEND",
+    reason,
+  });
+
+export const reactivateDoctor = (doctorId, adminId) =>
+  updateDoctorStatus({
+    doctorId,
+    adminId,
+    action: "REACTIVATE",
+  });

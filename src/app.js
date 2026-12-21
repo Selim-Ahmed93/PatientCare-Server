@@ -8,9 +8,14 @@ import { env } from "./config/env.js";
 import healthRoutes from "./routes/health.routes.js";
 import { notFoundHandler } from "./middlewares/not-found.middleware.js";
 import { errorHandler } from "./middlewares/error.middleware.js";
+
 import createAuthRoutes from "./routes/auth.routes.js";
 import createDepartmentRoutes from "./routes/department.routes.js";
 import createDoctorRoutes from "./routes/doctor.routes.js";
+
+import {
+  createAdminDoctorVerificationRoutes,
+} from "./routes/admin-doctor-verification.routes.js";
 
 export const createApp = (auth) => {
   const app = express();
@@ -50,13 +55,19 @@ export const createApp = (auth) => {
   app.use("/api/v1/health", healthRoutes);
 
   // Authentication and user routes
-app.use("/api/v1/auth", createAuthRoutes(auth));
+  app.use("/api/v1/auth", createAuthRoutes(auth));
 
-// Department management routes
-app.use("/api/v1/departments", createDepartmentRoutes(auth));
+  // Department management routes
+  app.use("/api/v1/departments", createDepartmentRoutes(auth));
 
-// Doctor management routes
-app.use("/api/v1/doctors", createDoctorRoutes(auth));
+  // Doctor management routes
+  app.use("/api/v1/doctors", createDoctorRoutes(auth));
+
+  // Admin Doctor Verification routes
+  app.use(
+    "/api/v1/admin/doctors",
+    createAdminDoctorVerificationRoutes(auth)
+  );
 
   // Error handling
   app.use(notFoundHandler);

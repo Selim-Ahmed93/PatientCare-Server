@@ -5,6 +5,9 @@ import {
 
 import { randomUUID, createHash } from "node:crypto";
 
+import { GetObjectCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+
 import {
   getS3Client,
   getS3BucketName,
@@ -94,4 +97,39 @@ export const removeVerificationDocument = async ({
       Key: key,
     })
   );
+};
+
+export const createVerificationDocumentViewUrl = async (
+  documentUrl
+) => {
+  if (!isS3Configured()) {
+    const error = new Error("Private document storage is not configured.");
+    error.statusCode = 503;
+    throw error;
+  }
+
+  if (typeof documentUrl !== "string") {
+    throw new Error("Invalid verification document reference.");
+  }
+
+  const prefix = `s3://${getS3BucketName()}/`;
+
+  if (!documentUrl.startsWith(prefix)) {
+    throw new Error("Invalid verification document reference.");
+  }
+
+  const key = documentUrl.slice(prefix.length);
+
+  if (!key.startsWith("doctor-verification/")) {
+    throw new Error("Invalid verification document path.");
+  }
+
+  const command = new GetObjectCommand({
+    Bucket: getS3BucketName(),
+    Key: key,
+  });
+
+  return getSignedUrl(getS3Client(), command, {
+    expiresIn: 300,
+  });
 };

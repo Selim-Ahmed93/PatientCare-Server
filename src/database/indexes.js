@@ -10,7 +10,7 @@ export const createDatabaseIndexes = async () => {
       indexes: [
         { key: { userId: 1 }, options: { unique: true } },
         { key: { departmentId: 1 } },
-        { key: { "verification.status": 1 } },
+        { key: { verificationStatus: 1, createdAt: -1 } },
         { key: { location: 1 } },
         { key: { consultationFee: 1 } },
       ],
