@@ -345,6 +345,15 @@ export const updateSlot = async (
         );
       }
 
+      // Prevent updating past or already started slots.
+      if (existingSlot.startAt <= new Date()) {
+        throw createError(
+          "Past or started slots cannot be updated.",
+          409,
+          "SLOT_EXPIRED"
+        );
+      }
+
       const updatedData = {
         ...existingSlot,
         ...updates,
@@ -462,13 +471,18 @@ export const cancelSlot = async (userId, slotId) => {
   }
 };
 
-// Build a safe public query for available slots.
+// Build a safe public query for available future slots.
 const getPublicSlots = async ({
   doctorId,
   filters,
 }) => {
   const match = {
     status: "AVAILABLE",
+
+    // Exclude past and already started slots.
+    startAt: {
+      $gt: new Date(),
+    },
   };
 
   if (doctorId) {
