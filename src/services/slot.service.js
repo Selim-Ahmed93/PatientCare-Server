@@ -264,6 +264,17 @@ export const createSlot = async (userId, slotData) => {
         session
       );
 
+      const activeDoctor =
+        await getActiveDoctorProfileForSlotWrite(
+          doctor._id,
+          session
+        );
+
+      validateDoctorConsultationMode(
+        activeDoctor,
+        slot.consultationMode
+      );
+
       const overlappingSlot = await findOverlappingSlot({
         doctorId: doctor._id,
         startAt: slot.startAt,
@@ -328,6 +339,12 @@ export const updateSlot = async (
         session
       );
 
+      const activeDoctor =
+        await getActiveDoctorProfileForSlotWrite(
+          doctor._id,
+          session
+        );
+
       const existingSlot = await getSlotCollection().findOne(
         {
           _id: objectId,
@@ -372,6 +389,11 @@ export const updateSlot = async (
         updatedData.endAt,
         updatedData.timeZone,
         timingChanged
+      );
+
+      validateDoctorConsultationMode(
+        activeDoctor,
+        updatedData.consultationMode
       );
 
       const overlappingSlot = await findOverlappingSlot({
@@ -640,4 +662,46 @@ export const getDoctorAvailableSlots = async (
     doctorId: doctorObjectId,
     filters,
   });
+};
+
+// Get the latest active doctor profile inside a transaction.
+const getActiveDoctorProfileForSlotWrite = async (
+  doctorId,
+  session
+) => {
+  const doctor = await getDoctorCollection().findOne(
+    {
+      _id: doctorId,
+      verificationStatus: "APPROVED",
+      accountStatus: "ACTIVE",
+    },
+    { session }
+  );
+
+  if (!doctor) {
+    throw createError(
+      "Doctor profile is not available.",
+      403,
+      "DOCTOR_NOT_AVAILABLE"
+    );
+  }
+
+  return doctor;
+};
+
+// Validate whether the doctor supports the requested consultation mode.
+const validateDoctorConsultationMode = (
+  doctor,
+  consultationMode
+) => {
+  if (
+    !Array.isArray(doctor.consultationModes) ||
+    !doctor.consultationModes.includes(consultationMode)
+  ) {
+    throw createError(
+      "This consultation mode is not supported by the doctor.",
+      400,
+      "UNSUPPORTED_CONSULTATION_MODE"
+    );
+  }
 };

@@ -29,6 +29,7 @@ const runConcurrencyTest = async () => {
       userId: testUserId,
       verificationStatus: "APPROVED",
       accountStatus: "ACTIVE",
+      consultationModes: ["ONLINE"],
       slotWriteVersion: 0,
       createdAt: new Date(),
       updatedAt: new Date(),
