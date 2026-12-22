@@ -33,7 +33,28 @@ export const connectDatabase = async () => {
 
       await database.command({ ping: 1 });
 
-      console.log(`MongoDB connected: ${env.DB_NAME}`);
+      // Verify MongoDB transaction support.
+      const topology = await client
+        .db("admin")
+        .command({ hello: 1 });
+
+      const supportsTransactions = Boolean(
+        topology.setName || topology.msg === "isdbgrid"
+      );
+
+      if (!supportsTransactions) {
+        throw new Error(
+          "MongoDB transactions require a replica set or sharded cluster."
+        );
+      }
+
+      const topologyName = topology.setName
+        ? "Replica Set"
+        : "Sharded Cluster";
+
+      console.log(
+        `MongoDB connected: ${env.DB_NAME} (${topologyName})`
+      );
 
       return database;
     } catch (error) {
