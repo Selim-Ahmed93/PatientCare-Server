@@ -461,3 +461,169 @@ export const cancelSlot = async (userId, slotId) => {
     await session.endSession();
   }
 };
+
+// Build a safe public query for available slots.
+const getPublicSlots = async ({
+  doctorId,
+  filters,
+}) => {
+  const match = {
+    status: "AVAILABLE",
+  };
+
+  if (doctorId) {
+    match.doctorId = doctorId;
+  }
+
+  if (filters.date) {
+    match.dateKey = filters.date;
+  }
+
+  if (filters.consultationMode) {
+    match.consultationMode =
+      filters.consultationMode;
+  }
+
+  const pipeline = [
+    {
+      $match: match,
+    },
+    {
+      $lookup: {
+        from: COLLECTIONS.DOCTOR_PROFILES,
+        localField: "doctorId",
+        foreignField: "_id",
+        as: "doctor",
+      },
+    },
+    {
+      $unwind: "$doctor",
+    },
+    {
+      $match: {
+        "doctor.verificationStatus": "APPROVED",
+        "doctor.accountStatus": "ACTIVE",
+        ...(filters.departmentId
+          ? {
+              "doctor.departmentId":
+                filters.departmentId,
+            }
+          : {}),
+      },
+    },
+    {
+      $facet: {
+        metadata: [
+          {
+            $count: "total",
+          },
+        ],
+        slots: [
+          {
+            $sort: {
+              dateKey: 1,
+              startAt: 1,
+            },
+          },
+          {
+            $skip:
+              (filters.page - 1) * filters.limit,
+          },
+          {
+            $limit: filters.limit,
+          },
+          {
+            $project: {
+              _id: 1,
+              dateKey: 1,
+              timeZone: 1,
+              startAt: 1,
+              endAt: 1,
+              consultationFee: 1,
+              consultationMode: 1,
+              status: 1,
+
+              doctor: {
+                _id: "$doctor._id",
+                professionalTitle:
+                  "$doctor.professionalTitle",
+                specialization:
+                  "$doctor.specialization",
+                departmentId:
+                  "$doctor.departmentId",
+                clinicName:
+                  "$doctor.clinicName",
+                location:
+                  "$doctor.location",
+                experienceYears:
+                  "$doctor.experienceYears",
+                averageRating:
+                  "$doctor.averageRating",
+                totalRatings:
+                  "$doctor.totalRatings",
+              },
+            },
+          },
+        ],
+      },
+    },
+  ];
+
+  const [result] = await getSlotCollection()
+    .aggregate(pipeline)
+    .toArray();
+
+  const total = result?.metadata?.[0]?.total ?? 0;
+
+  return {
+    slots: result?.slots ?? [],
+    pagination: {
+      total,
+      page: filters.page,
+      limit: filters.limit,
+      totalPages: Math.ceil(total / filters.limit),
+    },
+  };
+};
+
+// GET /api/v1/slots/available
+export const getAvailableSlots = async (filters) => {
+  return getPublicSlots({
+    filters,
+  });
+};
+
+// GET /api/v1/slots/doctor/:doctorId
+export const getDoctorAvailableSlots = async (
+  doctorId,
+  filters
+) => {
+  if (!ObjectId.isValid(doctorId)) {
+    throw createError(
+      "Invalid doctor ID.",
+      400,
+      "INVALID_DOCTOR_ID"
+    );
+  }
+
+  const doctorObjectId = new ObjectId(doctorId);
+
+  const doctor = await getDoctorCollection().findOne({
+    _id: doctorObjectId,
+    verificationStatus: "APPROVED",
+    accountStatus: "ACTIVE",
+  });
+
+  if (!doctor) {
+    throw createError(
+      "Doctor not found or not available.",
+      404,
+      "DOCTOR_NOT_FOUND"
+    );
+  }
+
+  return getPublicSlots({
+    doctorId: doctorObjectId,
+    filters,
+  });
+};

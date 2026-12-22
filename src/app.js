@@ -12,6 +12,7 @@ import { errorHandler } from "./middlewares/error.middleware.js";
 import createAuthRoutes from "./routes/auth.routes.js";
 import createDepartmentRoutes from "./routes/department.routes.js";
 import createDoctorRoutes from "./routes/doctor.routes.js";
+import createSlotRoutes from "./routes/slot.routes.js";
 
 import {
   createAdminDoctorVerificationRoutes,
@@ -62,6 +63,9 @@ export const createApp = (auth) => {
 
   // Doctor management routes
   app.use("/api/v1/doctors", createDoctorRoutes(auth));
+
+  // Slot management routes
+  app.use("/api/v1/slots", createSlotRoutes(auth));
 
   // Admin Doctor Verification routes
   app.use(
