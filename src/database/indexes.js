@@ -134,6 +134,7 @@ export const createDatabaseIndexes = async () => {
         },
         { key: { doctorId: 1, dateKey: 1, status: 1, startAt: 1 } },
         { key: { status: 1, startAt: 1 } },
+        { key: { status: 1, dateKey: 1, startAt: 1 } },
       ],
     },
     {
