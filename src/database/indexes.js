@@ -1,12 +1,48 @@
 import { getDatabase } from "../config/database.js";
 import { COLLECTIONS } from "./collection-names.js";
 
+const migrateAvailabilitySlotIndexes = async (db) => {
+  const collection = db.collection(COLLECTIONS.AVAILABILITY_SLOTS);
+
+  const legacyIndexes = [
+    "doctorId_1_date_1_startTime_1",
+    "status_1_date_1",
+    "doctorId_1_date_1_status_1",
+    "holdExpiresAt_1",
+  ];
+
+  const documentCount = await collection.countDocuments();
+
+  if (documentCount > 0) {
+    throw new Error(
+      "Availability slots contain existing documents. " +
+      "Legacy index migration requires a data migration plan."
+    );
+  }
+
+  const existingIndexes = await collection.listIndexes().toArray();
+  const existingIndexNames = new Set(
+    existingIndexes.map((index) => index.name)
+  );
+
+  for (const indexName of legacyIndexes) {
+    if (existingIndexNames.has(indexName)) {
+      await collection.dropIndex(indexName);
+      console.log(`Legacy slot index removed: ${indexName}`);
+    }
+  }
+
+  console.log("Availability slot index migration completed.");
+};
+
 export const createDatabaseIndexes = async () => {
   const db = getDatabase();
 
+  await migrateAvailabilitySlotIndexes(db);
+
   const indexDefinitions = [
     {
-      collection: "doctorProfiles",
+      collection: COLLECTIONS.DOCTOR_PROFILES,
       indexes: [
         { key: { userId: 1 }, options: { unique: true } },
         { key: { departmentId: 1 } },
@@ -16,26 +52,25 @@ export const createDatabaseIndexes = async () => {
       ],
     },
     {
-      collection: "departments",
+      collection: COLLECTIONS.DEPARTMENTS,
       indexes: [
         { key: { slug: 1 }, options: { unique: true } },
         { key: { isActive: 1 } },
       ],
     },
     {
-      collection: "availabilitySlots",
+      collection: COLLECTIONS.AVAILABILITY_SLOTS,
       indexes: [
         {
-          key: { doctorId: 1, date: 1, startTime: 1 },
+          key: { doctorId: 1, dateKey: 1, startAt: 1 },
           options: { unique: true },
         },
-        { key: { status: 1, date: 1 } },
-        { key: { doctorId: 1, date: 1, status: 1 } },
-        { key: { holdExpiresAt: 1 } },
+        { key: { doctorId: 1, dateKey: 1, status: 1, startAt: 1 } },
+        { key: { status: 1, startAt: 1 } },
       ],
     },
     {
-      collection: "appointments",
+      collection: COLLECTIONS.APPOINTMENTS,
       indexes: [
         { key: { patientId: 1, createdAt: -1 } },
         { key: { doctorId: 1, appointmentDate: 1 } },
@@ -55,7 +90,7 @@ export const createDatabaseIndexes = async () => {
       ],
     },
     {
-      collection: "payments",
+      collection: COLLECTIONS.PAYMENTS,
       indexes: [
         {
           key: { checkoutSessionId: 1 },
@@ -71,14 +106,14 @@ export const createDatabaseIndexes = async () => {
       ],
     },
     {
-      collection: "stripeWebhookEvents",
+      collection: COLLECTIONS.STRIPE_WEBHOOK_EVENTS,
       indexes: [
         { key: { eventId: 1 }, options: { unique: true } },
         { key: { processed: 1, createdAt: 1 } },
       ],
     },
     {
-      collection: "prescriptions",
+      collection: COLLECTIONS.PRESCRIPTIONS,
       indexes: [
         { key: { appointmentId: 1 }, options: { unique: true } },
         { key: { patientId: 1, createdAt: -1 } },
@@ -86,21 +121,21 @@ export const createDatabaseIndexes = async () => {
       ],
     },
     {
-      collection: "ratings",
+      collection: COLLECTIONS.RATINGS,
       indexes: [
         { key: { appointmentId: 1 }, options: { unique: true } },
         { key: { doctorId: 1, createdAt: -1 } },
       ],
     },
     {
-      collection: "supportTickets",
+      collection: COLLECTIONS.SUPPORT_TICKETS,
       indexes: [
         { key: { userId: 1, createdAt: -1 } },
         { key: { status: 1, createdAt: -1 } },
       ],
     },
     {
-      collection: "adminAuditLogs",
+      collection: COLLECTIONS.ADMIN_AUDIT_LOGS,
       indexes: [
         { key: { adminId: 1, createdAt: -1 } },
         { key: { targetType: 1, targetId: 1 } },
