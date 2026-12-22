@@ -11,25 +11,33 @@ const migrateAvailabilitySlotIndexes = async (db) => {
     "holdExpiresAt_1",
   ];
 
-  const documentCount = await collection.countDocuments();
-
-  if (documentCount > 0) {
-    throw new Error(
-      "Availability slots contain existing documents. " +
-      "Legacy index migration requires a data migration plan."
-    );
-  }
-
   const existingIndexes = await collection.listIndexes().toArray();
+
   const existingIndexNames = new Set(
     existingIndexes.map((index) => index.name)
   );
 
-  for (const indexName of legacyIndexes) {
-    if (existingIndexNames.has(indexName)) {
-      await collection.dropIndex(indexName);
-      console.log(`Legacy slot index removed: ${indexName}`);
-    }
+  const indexesToRemove = legacyIndexes.filter((name) =>
+    existingIndexNames.has(name)
+  );
+
+  // No legacy indexes found; skip migration.
+  if (indexesToRemove.length === 0) {
+    return;
+  }
+
+  const documentCount = await collection.countDocuments();
+
+  if (documentCount > 0) {
+    throw new Error(
+      "Legacy availability slot indexes found with existing documents. " +
+      "A manual data migration is required."
+    );
+  }
+
+  for (const indexName of indexesToRemove) {
+    await collection.dropIndex(indexName);
+    console.log(`Legacy slot index removed: ${indexName}`);
   }
 
   console.log("Availability slot index migration completed.");
