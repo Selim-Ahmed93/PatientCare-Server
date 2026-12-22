@@ -19,6 +19,7 @@ const sendError = (res, status, message) => {
 };
 
 const handleServiceError = (error, res, next) => {
+  // Known application errors.
   if (error.statusCode) {
     return sendError(
       res,
@@ -27,7 +28,45 @@ const handleServiceError = (error, res, next) => {
     );
   }
 
-  next(error);
+  // MongoDB duplicate key.
+  if (error.code === 11000) {
+    return sendError(
+      res,
+      409,
+      "A conflicting slot already exists."
+    );
+  }
+
+  // MongoDB transaction/write conflicts.
+  if (
+    error.code === 112 ||
+    error.code === 244 ||
+    error.code === 251 ||
+    error.hasErrorLabel?.("TransientTransactionError") ||
+    error.hasErrorLabel?.("UnknownTransactionCommitResult")
+  ) {
+    return sendError(
+      res,
+      409,
+      "A concurrent database operation caused a conflict. Please retry."
+    );
+  }
+
+  // MongoDB server unavailable.
+  if (
+    error.name === "MongoServerSelectionError" ||
+    error.name === "MongoNetworkError" ||
+    error.name === "MongoNetworkTimeoutError"
+  ) {
+    return sendError(
+      res,
+      503,
+      "Database service is temporarily unavailable."
+    );
+  }
+
+  // Pass unexpected errors to global error middleware.
+  return next(error);
 };
 
 const validateFilters = (query) => {
@@ -134,7 +173,7 @@ export const listAvailableSlots = async (
       data: result,
     });
   } catch (error) {
-    handleServiceError(error, res, next);
+    return handleServiceError(error, res, next);
   }
 };
 
@@ -168,7 +207,7 @@ export const listDoctorAvailableSlots = async (
       data: result,
     });
   } catch (error) {
-    handleServiceError(error, res, next);
+    return handleServiceError(error, res, next);
   }
 };
 
@@ -185,7 +224,7 @@ export const listMySlots = async (req, res, next) => {
       data: slots,
     });
   } catch (error) {
-    handleServiceError(error, res, next);
+    return handleServiceError(error, res, next);
   }
 };
 
@@ -209,7 +248,7 @@ export const addSlot = async (req, res, next) => {
       data: slot,
     });
   } catch (error) {
-    handleServiceError(error, res, next);
+    return handleServiceError(error, res, next);
   }
 };
 
@@ -234,7 +273,7 @@ export const editSlot = async (req, res, next) => {
       data: slot,
     });
   } catch (error) {
-    handleServiceError(error, res, next);
+    return handleServiceError(error, res, next);
   }
 };
 
@@ -252,6 +291,6 @@ export const removeSlot = async (req, res, next) => {
       data: slot,
     });
   } catch (error) {
-    handleServiceError(error, res, next);
+    return handleServiceError(error, res, next);
   }
 };
