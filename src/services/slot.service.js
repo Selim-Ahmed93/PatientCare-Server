@@ -70,6 +70,86 @@ const getLocalDateKey = (date, timeZone) => {
   return `${values.year}-${values.month}-${values.day}`;
 };
 
+// Validate complete slot time window.
+const validateSlotWindow = (
+  startAt,
+  endAt,
+  timeZone,
+  rejectPast = false
+) => {
+  if (
+    !(startAt instanceof Date) ||
+    !(endAt instanceof Date) ||
+    Number.isNaN(startAt.getTime()) ||
+    Number.isNaN(endAt.getTime())
+  ) {
+    throw createError(
+      "Invalid slot date or time.",
+      400,
+      "INVALID_SLOT_WINDOW"
+    );
+  }
+
+  if (startAt >= endAt) {
+    throw createError(
+      "Slot end time must be after start time.",
+      400,
+      "INVALID_SLOT_WINDOW"
+    );
+  }
+
+  if (
+    typeof timeZone !== "string" ||
+    !timeZone.trim()
+  ) {
+    throw createError(
+      "A valid IANA timezone is required.",
+      400,
+      "INVALID_TIMEZONE"
+    );
+  }
+
+  try {
+    new Intl.DateTimeFormat("en-US", {
+      timeZone,
+    });
+  } catch {
+    throw createError(
+      "Invalid IANA timezone.",
+      400,
+      "INVALID_TIMEZONE"
+    );
+  }
+
+  if (rejectPast && startAt <= new Date()) {
+    throw createError(
+      "Slot must start in the future.",
+      400,
+      "PAST_SLOT"
+    );
+  }
+
+  const startDateKey = getLocalDateKey(
+    startAt,
+    timeZone
+  );
+
+  const endDateKey = getLocalDateKey(
+    new Date(endAt.getTime() - 1),
+    timeZone
+  );
+
+  if (startDateKey !== endDateKey) {
+    throw createError(
+      "A slot cannot cross the local calendar date.",
+      400,
+      "INVALID_SLOT_DATE"
+    );
+  }
+
+  return startDateKey;
+};
+
 const validateSlotId = (slotId) => {
   if (!ObjectId.isValid(slotId)) {
     throw createError(
@@ -142,14 +222,17 @@ const findOverlappingSlot = async ({
   );
 };
 
+// Create a new availability slot.
 export const createSlot = async (userId, slotData) => {
   const doctor = await getDoctorProfile(userId);
 
   const now = new Date();
 
-  const dateKey = getLocalDateKey(
+  const dateKey = validateSlotWindow(
     slotData.startAt,
-    slotData.timeZone
+    slotData.endAt,
+    slotData.timeZone,
+    true
   );
 
   const slot = {
@@ -212,6 +295,7 @@ export const createSlot = async (userId, slotData) => {
   }
 };
 
+// Get all slots belonging to the authenticated doctor.
 export const getMySlots = async (userId) => {
   const doctor = await getDoctorProfile(userId);
 
@@ -226,6 +310,7 @@ export const getMySlots = async (userId) => {
     .toArray();
 };
 
+// Update an existing available slot.
 export const updateSlot = async (
   userId,
   slotId,
@@ -265,9 +350,19 @@ export const updateSlot = async (
         ...updates,
       };
 
-      const dateKey = getLocalDateKey(
+      const timingChanged = [
+        "startAt",
+        "endAt",
+        "timeZone",
+      ].some((field) =>
+        Object.hasOwn(updates, field)
+      );
+
+      const dateKey = validateSlotWindow(
         updatedData.startAt,
-        updatedData.timeZone
+        updatedData.endAt,
+        updatedData.timeZone,
+        timingChanged
       );
 
       const overlappingSlot = await findOverlappingSlot({
@@ -286,7 +381,7 @@ export const updateSlot = async (
         );
       }
 
-      await getSlotCollection().updateOne(
+      const result = await getSlotCollection().updateOne(
         {
           _id: objectId,
           doctorId: doctor._id,
@@ -301,6 +396,14 @@ export const updateSlot = async (
         },
         { session }
       );
+
+      if (result.matchedCount !== 1) {
+        throw createError(
+          "Slot could not be updated.",
+          409,
+          "SLOT_UPDATE_CONFLICT"
+        );
+      }
     });
 
     return getSlotCollection().findOne({
@@ -312,6 +415,7 @@ export const updateSlot = async (
   }
 };
 
+// Soft cancel an available slot.
 export const cancelSlot = async (userId, slotId) => {
   const doctor = await getDoctorProfile(userId);
   const objectId = validateSlotId(slotId);
