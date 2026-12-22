@@ -21,7 +21,6 @@ const migrateAvailabilitySlotIndexes = async (db) => {
     existingIndexNames.has(name)
   );
 
-  // No legacy indexes found; skip migration.
   if (indexesToRemove.length === 0) {
     return;
   }
@@ -31,7 +30,7 @@ const migrateAvailabilitySlotIndexes = async (db) => {
   if (documentCount > 0) {
     throw new Error(
       "Legacy availability slot indexes found with existing documents. " +
-      "A manual data migration is required."
+        "A manual data migration is required."
     );
   }
 
@@ -43,10 +42,63 @@ const migrateAvailabilitySlotIndexes = async (db) => {
   console.log("Availability slot index migration completed.");
 };
 
+const migrateAvailabilitySlotUniqueIndex = async (db) => {
+  const collection = db.collection(COLLECTIONS.AVAILABILITY_SLOTS);
+
+  const indexName = "doctorId_1_dateKey_1_startAt_1";
+
+  const existingIndexes = await collection.listIndexes().toArray();
+
+  const existingIndex = existingIndexes.find(
+    (index) => index.name === indexName
+  );
+
+  if (!existingIndex) {
+    return;
+  }
+
+  const expectedKey = {
+    doctorId: 1,
+    dateKey: 1,
+    startAt: 1,
+  };
+
+  if (
+    JSON.stringify(existingIndex.key) !== JSON.stringify(expectedKey)
+  ) {
+    throw new Error(
+      "Unexpected availability slot unique index definition."
+    );
+  }
+
+  const expectedStatuses = ["AVAILABLE", "HELD", "BOOKED"];
+
+  const existingStatuses =
+    existingIndex.partialFilterExpression?.status?.$in;
+
+  const isAlreadyMigrated =
+    existingIndex.unique === true &&
+    Array.isArray(existingStatuses) &&
+    expectedStatuses.every((status) =>
+      existingStatuses.includes(status)
+    ) &&
+    existingStatuses.length === expectedStatuses.length;
+
+  if (isAlreadyMigrated) {
+    return;
+  }
+
+  await collection.dropIndex(indexName);
+
+  console.log("Old availability slot unique index removed.");
+};
+
 export const createDatabaseIndexes = async () => {
   const db = getDatabase();
 
+  // Availability slot index migrations must run before index creation.
   await migrateAvailabilitySlotIndexes(db);
+  await migrateAvailabilitySlotUniqueIndex(db);
 
   const indexDefinitions = [
     {
@@ -71,7 +123,14 @@ export const createDatabaseIndexes = async () => {
       indexes: [
         {
           key: { doctorId: 1, dateKey: 1, startAt: 1 },
-          options: { unique: true },
+          options: {
+            unique: true,
+            partialFilterExpression: {
+              status: {
+                $in: ["AVAILABLE", "HELD", "BOOKED"],
+              },
+            },
+          },
         },
         { key: { doctorId: 1, dateKey: 1, status: 1, startAt: 1 } },
         { key: { status: 1, startAt: 1 } },
