@@ -69,13 +69,17 @@ const handleServiceError = (error, res, next) => {
   return next(error);
 };
 
-const validateFilters = (query) => {
+const validateFilters = (
+  query,
+  { allowDoctorId = false } = {}
+) => {
   const allowedFields = [
     "date",
     "departmentId",
     "consultationMode",
     "page",
     "limit",
+    ...(allowDoctorId ? ["doctorId"] : []),
   ];
 
   const invalidFields = Object.keys(query).filter(
@@ -102,6 +106,14 @@ const validateFilters = (query) => {
     }
 
     filters.date = query.date;
+  }
+
+  if (query.doctorId !== undefined) {
+    if (!ObjectId.isValid(query.doctorId)) {
+      return { error: "Invalid doctor ID." };
+    }
+
+    filters.doctorId = new ObjectId(query.doctorId);
   }
 
   if (query.departmentId !== undefined) {
@@ -157,14 +169,19 @@ export const listAvailableSlots = async (
   next
 ) => {
   try {
-    const validation = validateFilters(req.query);
+    const validation = validateFilters(req.query, {
+      allowDoctorId: true,
+    });
 
     if (validation.error) {
       return sendError(res, 400, validation.error);
     }
 
+    const { doctorId, ...filters } = validation.data;
+
     const result = await getAvailableSlots(
-      validation.data
+      filters,
+      doctorId
     );
 
     return res.status(200).json({

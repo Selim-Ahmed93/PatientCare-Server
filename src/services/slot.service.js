@@ -623,8 +623,12 @@ const getPublicSlots = async ({
 };
 
 // GET /api/v1/slots/available
-export const getAvailableSlots = async (filters) => {
+export const getAvailableSlots = async (
+  filters,
+  doctorId
+) => {
   return getPublicSlots({
+    doctorId,
     filters,
   });
 };
