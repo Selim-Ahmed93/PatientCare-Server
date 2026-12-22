@@ -28,9 +28,26 @@ const isValidISODate = (value) => {
 
   const hasTimezone = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value);
 
+  if (!hasTimezone || Number.isNaN(Date.parse(value))) {
+    return false;
+  }
+
+  const datePart = value.split("T")[0];
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) {
+    return false;
+  }
+
+  const [year, month, day] = datePart.split("-").map(Number);
+
+  const calendarDate = new Date(
+    Date.UTC(year, month - 1, day)
+  );
+
   return (
-    hasTimezone &&
-    !Number.isNaN(Date.parse(value))
+    calendarDate.getUTCFullYear() === year &&
+    calendarDate.getUTCMonth() === month - 1 &&
+    calendarDate.getUTCDate() === day
   );
 };
 
@@ -147,6 +164,7 @@ export const validateSlot = (body, partial = false) => {
 
     if (timeZone && isValidTimeZone(timeZone)) {
       const startDateKey = getLocalDateKey(startAt, timeZone);
+
       const endDateKey = getLocalDateKey(
         new Date(endAt.getTime() - 1),
         timeZone
