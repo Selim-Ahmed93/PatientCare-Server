@@ -3,6 +3,7 @@ import { Router } from "express";
 import {
   getMyDashboard,
   getMyUpcomingAppointments,
+  getMyAppointmentHistory,
 } from "../controllers/patient-dashboard.controller.js";
 
 import {
@@ -34,6 +35,11 @@ const createPatientDashboardRoutes = (auth) => {
     "/appointments/upcoming",
     getMyUpcomingAppointments
   );
+
+  router.get(
+  "/appointments/history",
+  getMyAppointmentHistory
+);
 
   return router;
 };
