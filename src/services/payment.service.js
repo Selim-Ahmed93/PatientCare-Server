@@ -389,25 +389,41 @@ export const getMyPayments = async (
     );
   }
 
-  const currentPage = Math.max(1, Number(page) || 1);
+  const currentPage = Number(page);
+  const pageSize = Number(limit);
 
-  const pageSize = Math.min(
-    50,
-    Math.max(1, Number(limit) || 10)
-  );
+  if (
+    !Number.isInteger(currentPage) ||
+    currentPage < 1 ||
+    !Number.isInteger(pageSize) ||
+    pageSize < 1 ||
+    pageSize > 50
+  ) {
+    throw createError(
+      "Page must be a positive integer and limit must be between 1 and 50.",
+      400,
+      "INVALID_PAGINATION"
+    );
+  }
 
   const paymentCollection = getPaymentCollection();
-
   const filter = { patientId };
 
   const [payments, total] = await Promise.all([
     paymentCollection
       .find(filter, {
         projection: {
-          patientId: 0,
-          checkoutSessionId: 0,
-          paymentIntentId: 0,
-          refundId: 0,
+          _id: 1,
+          appointmentId: 1,
+          doctorId: 1,
+          amount: 1,
+          currency: 1,
+          status: 1,
+          provider: 1,
+          createdAt: 1,
+          updatedAt: 1,
+          paidAt: 1,
+          refundedAt: 1,
         },
       })
       .sort({ createdAt: -1 })
