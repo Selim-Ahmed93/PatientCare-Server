@@ -25,6 +25,9 @@ const getSlotCollection = () =>
 const getDoctorCollection = () =>
   getCollection(COLLECTIONS.DOCTOR_PROFILES);
 
+const getAuditCollection = () =>
+  getCollection(COLLECTIONS.ADMIN_AUDIT_LOGS);
+
 const createError = (message, statusCode, code) => {
   const error = new Error(message);
   error.statusCode = statusCode;
@@ -38,9 +41,7 @@ const acquireDoctorWriteLock = async (
   session
 ) => {
   const result = await getDoctorCollection().updateOne(
-    {
-      _id: doctorId,
-    },
+    { _id: doctorId },
     {
       $inc: {
         slotWriteVersion: 1,
@@ -77,8 +78,10 @@ const validateStripeSession = (
     stripeSession.mode !== "payment" ||
     stripeSession.client_reference_id !== payment._id.toString() ||
     metadata.paymentId !== payment._id.toString() ||
-    metadata.appointmentId !== payment.appointmentId.toString() &&
-      metadata.appointmentId !== String(payment.appointmentId) ||
+    (
+      metadata.appointmentId !== payment.appointmentId.toString() &&
+      metadata.appointmentId !== String(payment.appointmentId)
+    ) ||
     metadata.patientId !== payment.patientId
   ) {
     throw createError(
@@ -175,12 +178,11 @@ const processCheckoutCompleted = async (
 
   validateStripeSession(stripeSession, payment);
 
-  // A completed event does not always mean the payment succeeded.
   if (stripeSession.payment_status !== "paid") {
     return;
   }
 
-  if (payment.status === "PAID") {
+  if (payment.status === "PAID" || payment.status === "REFUNDED") {
     return;
   }
 
@@ -193,10 +195,10 @@ const processCheckoutCompleted = async (
       stripeSession,
       mongoSession
     );
+
     return;
   }
 
-  // Check appointment before acquiring the doctor lock.
   let appointment = await appointmentCollection.findOne(
     {
       _id: payment.appointmentId,
@@ -214,10 +216,10 @@ const processCheckoutCompleted = async (
       stripeSession,
       mongoSession
     );
+
     return;
   }
 
-  // Serialize with appointment expiration and slot operations.
   await acquireDoctorWriteLock(
     appointment.doctorId,
     mongoSession
@@ -241,6 +243,7 @@ const processCheckoutCompleted = async (
       stripeSession,
       mongoSession
     );
+
     return;
   }
 
@@ -380,8 +383,7 @@ const processCheckoutFailed = async (
   );
 
   // Clear only this payment's active lock.
-  // Do not release the slot here. The expiration worker
-  // owns expired appointment hold cleanup.
+  // The expiration worker owns expired appointment hold cleanup.
   await appointmentCollection.updateOne(
     {
       _id: payment.appointmentId,
@@ -399,6 +401,179 @@ const processCheckoutFailed = async (
     },
     { session: mongoSession }
   );
+};
+
+// Process Stripe refund events.
+const processRefundEvent = async (
+  stripeObject,
+  eventType,
+  mongoSession
+) => {
+  let paymentIntentId = null;
+  let refundId = null;
+  let refundAmount = null;
+  let refundStatus = null;
+  let metadata = {};
+
+  if (eventType === "charge.refunded") {
+    paymentIntentId =
+      typeof stripeObject.payment_intent === "string"
+        ? stripeObject.payment_intent
+        : stripeObject.payment_intent?.id;
+
+    refundAmount = stripeObject.amount_refunded;
+
+    // A charge may have multiple refunds.
+    // Only a fully refunded charge is accepted here.
+    refundStatus = stripeObject.refunded
+      ? "succeeded"
+      : null;
+  } else {
+    paymentIntentId =
+      typeof stripeObject.payment_intent === "string"
+        ? stripeObject.payment_intent
+        : stripeObject.payment_intent?.id;
+
+    refundId = stripeObject.id;
+    refundAmount = stripeObject.amount;
+    refundStatus = stripeObject.status;
+    metadata = stripeObject.metadata || {};
+  }
+
+  if (!paymentIntentId) {
+    return;
+  }
+
+  const paymentCollection = getPaymentCollection();
+
+  const payment = await paymentCollection.findOne(
+    {
+      paymentIntentId,
+    },
+    { session: mongoSession }
+  );
+
+  // Ignore refunds unrelated to PatientCare.
+  if (!payment) {
+    return;
+  }
+
+  // Do not change payment state for unrelated or already settled refunds.
+  if (payment.status === "REFUNDED") {
+    return;
+  }
+
+  if (refundStatus === "failed" || refundStatus === "canceled") {
+    await paymentCollection.updateOne(
+      {
+        _id: payment._id,
+        status: "PAID",
+        refundStatus: "PENDING",
+      },
+      {
+        $set: {
+          refundStatus: "FAILED",
+          stripeRefundId: refundId || payment.stripeRefundId || null,
+          updatedAt: new Date(),
+        },
+      },
+      { session: mongoSession }
+    );
+
+    return;
+  }
+
+  if (refundStatus !== "succeeded") {
+    return;
+  }
+
+  // Only full refunds are supported.
+  if (refundAmount !== payment.amount) {
+    throw createError(
+      "Stripe refund amount does not match the payment amount.",
+      409,
+      "REFUND_AMOUNT_MISMATCH"
+    );
+  }
+
+  if (payment.status !== "PAID") {
+    throw createError(
+      "Payment is not eligible for refund confirmation.",
+      409,
+      "REFUND_PAYMENT_STATE_CONFLICT"
+    );
+  }
+
+  if (payment.refundStatus !== "PENDING") {
+    // Never mark an externally initiated refund as an admin refund.
+    return;
+  }
+
+  const now = new Date();
+
+  const update = await paymentCollection.updateOne(
+    {
+      _id: payment._id,
+      status: "PAID",
+      refundStatus: "PENDING",
+    },
+    {
+      $set: {
+        status: "REFUNDED",
+        refundStatus: "SUCCEEDED",
+        stripeRefundId: refundId || payment.stripeRefundId || null,
+        refundAmount,
+        refundedAt: now,
+        updatedAt: now,
+      },
+    },
+    { session: mongoSession }
+  );
+
+  if (update.modifiedCount !== 1) {
+    const current = await paymentCollection.findOne(
+      { _id: payment._id },
+      { session: mongoSession }
+    );
+
+    if (current?.status !== "REFUNDED") {
+      throw createError(
+        "Refund confirmation state conflict.",
+        409,
+        "REFUND_STATE_CONFLICT"
+      );
+    }
+
+    return;
+  }
+
+  // Refund objects may contain the initiating admin's metadata.
+  const adminId =
+  metadata.adminId || payment.refundAdminId || null;
+
+  if (adminId) {
+    await getAuditCollection().insertOne(
+      {
+        adminId,
+        action: "PAYMENT_REFUNDED",
+        targetType: "PAYMENT",
+        targetId: payment._id,
+        before: {
+          status: payment.status,
+          refundStatus: payment.refundStatus || null,
+        },
+        after: {
+          status: "REFUNDED",
+          refundStatus: "SUCCEEDED",
+          stripeRefundId: refundId || null,
+          refundAmount,
+        },
+        reason: payment.refundReason || null,
+        createdAt: now,
+      },
+      { session: mongoSession }
+    );
+  }
 };
 
 // Main webhook event processor.
@@ -444,20 +619,31 @@ export const processStripeWebhookEvent = async (
       const stripeObject = stripeEvent.data?.object;
 
       switch (stripeEvent.type) {
-       case "checkout.session.completed":
-case "checkout.session.async_payment_succeeded":
-  if (stripeObject?.payment_status === "paid") {
-    await processCheckoutCompleted(
-      stripeObject,
-      mongoSession
-    );
-  }
-  break;
+        case "checkout.session.completed":
+        case "checkout.session.async_payment_succeeded":
+          if (stripeObject?.payment_status === "paid") {
+            await processCheckoutCompleted(
+              stripeObject,
+              mongoSession
+            );
+          }
+          break;
 
         case "checkout.session.expired":
         case "checkout.session.async_payment_failed":
           await processCheckoutFailed(
             stripeObject,
+            mongoSession
+          );
+          break;
+
+        case "refund.created":
+        case "refund.updated":
+        case "refund.failed":
+        case "charge.refunded":
+          await processRefundEvent(
+            stripeObject,
+            stripeEvent.type,
             mongoSession
           );
           break;

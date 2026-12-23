@@ -17,7 +17,7 @@ import healthRoutes from "./routes/health.routes.js";
 import { notFoundHandler } from "./middlewares/not-found.middleware.js";
 import { errorHandler } from "./middlewares/error.middleware.js";
 import createAdminDashboardRoutes from "./routes/admin-dashboard.routes.js";
-
+import createAdminPaymentRoutes from "./routes/admin-payment.routes.js";
 import createAuthRoutes from "./routes/auth.routes.js";
 import createDepartmentRoutes from "./routes/department.routes.js";
 import createDoctorRoutes from "./routes/doctor.routes.js";
@@ -112,7 +112,11 @@ app.use(
   "/api/v1/payments",
   createPaymentRoutes(auth)
 );
-
+// Admin Payment Management routes
+app.use(
+  "/api/v1/admin/payments",
+  createAdminPaymentRoutes(auth)
+);
   // Admin Doctor Verification routes
   app.use(
     "/api/v1/admin/doctors",
