@@ -1,4 +1,5 @@
 import { ObjectId } from "mongodb";
+import { randomUUID } from "node:crypto";
 
 import {
   getDatabase,
@@ -184,6 +185,7 @@ const finalizeSuccessfulRefund = async ({
   adminId,
   refund,
   reason,
+  refundAttemptId,
 }) => {
   const session = getMongoClient().startSession();
 
@@ -198,7 +200,10 @@ const finalizeSuccessfulRefund = async ({
         throw createError("Payment not found.", 404);
       }
 
-      if (payment.status === "REFUNDED") {
+      if (
+        payment.status === "REFUNDED" &&
+        payment.stripeRefundId === refund.id
+      ) {
         return;
       }
 
@@ -209,6 +214,7 @@ const finalizeSuccessfulRefund = async ({
           _id: paymentId,
           status: "PAID",
           refundStatus: "PENDING",
+          refundAttemptId,
         },
         {
           $set: {
@@ -321,31 +327,35 @@ export const refundAdminPayment = async ({
     );
   }
 
+  // PENDING means the previous attempt is unresolved.
+  // Only a new payment or a confirmed FAILED attempt is eligible.
   if (
     payment.refundStatus &&
-    !["PENDING", "FAILED"].includes(payment.refundStatus)
+    payment.refundStatus !== "FAILED"
   ) {
     throw createError(
-      "Payment refund state is not eligible for another attempt.",
+      "A refund is already processing or this payment is not eligible for another attempt.",
       409,
       "REFUND_NOT_ELIGIBLE"
     );
   }
 
-  // Atomically claim this payment for refund processing.
+  const refundAttemptId = randomUUID();
+
+  // Atomically claim this payment for a new refund attempt.
   const claim = await payments().updateOne(
     {
       _id: id,
       status: "PAID",
       $or: [
         { refundStatus: { $exists: false } },
-        { refundStatus: "PENDING" },
         { refundStatus: "FAILED" },
       ],
     },
     {
       $set: {
         refundStatus: "PENDING",
+        refundAttemptId,
         refundReason: cleanReason,
         refundAdminId: String(adminId),
         updatedAt: new Date(),
@@ -371,15 +381,16 @@ export const refundAdminPayment = async ({
         metadata: {
           paymentId: id.toString(),
           adminId: String(adminId),
+          refundAttemptId,
         },
       },
       {
-        idempotencyKey: `patientcare-refund-${id}`,
+        idempotencyKey: `patientcare-refund-${refundAttemptId}`,
       }
     );
   } catch (error) {
-    // A network failure may happen after Stripe accepted the refund.
-    // Keep the payment pending for safe reconciliation.
+    // Keep PENDING when Stripe's result is uncertain.
+    // Never start another refund until reconciliation.
     console.error(
       "Stripe refund request failed:",
       error.message
@@ -395,12 +406,12 @@ export const refundAdminPayment = async ({
   // Stripe confirmed successful refund.
   if (refund.status === "succeeded") {
     if (refund.amount !== payment.amount) {
-      // Keep pending for manual reconciliation.
       await payments().updateOne(
         {
           _id: id,
           status: "PAID",
           refundStatus: "PENDING",
+          refundAttemptId,
         },
         {
           $set: {
@@ -423,6 +434,7 @@ export const refundAdminPayment = async ({
       adminId,
       refund,
       reason: cleanReason,
+      refundAttemptId,
     });
 
     return {
@@ -442,6 +454,7 @@ export const refundAdminPayment = async ({
         _id: id,
         status: "PAID",
         refundStatus: "PENDING",
+        refundAttemptId,
       },
       {
         $set: {
@@ -471,6 +484,7 @@ export const refundAdminPayment = async ({
         _id: id,
         status: "PAID",
         refundStatus: "PENDING",
+        refundAttemptId,
       },
       {
         $set: {
@@ -495,6 +509,7 @@ export const refundAdminPayment = async ({
       _id: id,
       status: "PAID",
       refundStatus: "PENDING",
+      refundAttemptId,
     },
     {
       $set: {

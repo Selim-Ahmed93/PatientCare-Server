@@ -404,6 +404,7 @@ const processCheckoutFailed = async (
 };
 
 // Process Stripe refund events.
+// Process Stripe refund events.
 const processRefundEvent = async (
   stripeObject,
   eventType,
@@ -414,30 +415,19 @@ const processRefundEvent = async (
   let refundAmount = null;
   let refundStatus = null;
   let metadata = {};
+  let refundAttemptId = null;
 
-  if (eventType === "charge.refunded") {
-    paymentIntentId =
-      typeof stripeObject.payment_intent === "string"
-        ? stripeObject.payment_intent
-        : stripeObject.payment_intent?.id;
+  paymentIntentId =
+    typeof stripeObject.payment_intent === "string"
+      ? stripeObject.payment_intent
+      : stripeObject.payment_intent?.id;
 
-    refundAmount = stripeObject.amount_refunded;
-
-    // A charge may have multiple refunds.
-    // Only a fully refunded charge is accepted here.
-    refundStatus = stripeObject.refunded
-      ? "succeeded"
-      : null;
-  } else {
-    paymentIntentId =
-      typeof stripeObject.payment_intent === "string"
-        ? stripeObject.payment_intent
-        : stripeObject.payment_intent?.id;
-
+  if (eventType !== "charge.refunded") {
     refundId = stripeObject.id;
     refundAmount = stripeObject.amount;
     refundStatus = stripeObject.status;
     metadata = stripeObject.metadata || {};
+    refundAttemptId = metadata.refundAttemptId || null;
   }
 
   if (!paymentIntentId) {
@@ -447,33 +437,78 @@ const processRefundEvent = async (
   const paymentCollection = getPaymentCollection();
 
   const payment = await paymentCollection.findOne(
-    {
-      paymentIntentId,
-    },
+    { paymentIntentId },
     { session: mongoSession }
   );
 
-  // Ignore refunds unrelated to PatientCare.
   if (!payment) {
     return;
   }
 
-  // Do not change payment state for unrelated or already settled refunds.
+  // Already completed refunds must not be processed again.
   if (payment.status === "REFUNDED") {
     return;
   }
 
-  if (refundStatus === "failed" || refundStatus === "canceled") {
+  // charge.refunded does not contain refund metadata.
+  // Match it against the refund ID already recorded for this attempt.
+  if (eventType === "charge.refunded") {
+    if (!stripeObject.refunded || !payment.stripeRefundId) {
+      return;
+    }
+
+    const matchingRefund = stripeObject.refunds?.data?.find(
+      (item) => item.id === payment.stripeRefundId
+    );
+
+    if (!matchingRefund || matchingRefund.status !== "succeeded") {
+      return;
+    }
+
+    refundId = matchingRefund.id;
+    refundAmount = matchingRefund.amount;
+    refundStatus = "succeeded";
+  }
+
+  // Only process events belonging to the current refund attempt.
+  // An older attempt must never modify a newer attempt.
+  const isMatchingAttempt =
+    (
+      refundAttemptId &&
+      payment.refundAttemptId &&
+      refundAttemptId === payment.refundAttemptId
+    ) ||
+    (
+      refundId &&
+      payment.stripeRefundId &&
+      refundId === payment.stripeRefundId
+    );
+
+  if (!isMatchingAttempt) {
+    return;
+  }
+
+  if (payment.status !== "PAID") {
+    return;
+  }
+
+  // Handle explicitly failed or canceled refunds.
+  if (
+    refundStatus === "failed" ||
+    refundStatus === "canceled"
+  ) {
     await paymentCollection.updateOne(
       {
         _id: payment._id,
         status: "PAID",
         refundStatus: "PENDING",
+        refundAttemptId: payment.refundAttemptId,
       },
       {
         $set: {
           refundStatus: "FAILED",
-          stripeRefundId: refundId || payment.stripeRefundId || null,
+          stripeRefundId: refundId,
+          refundAmount,
           updatedAt: new Date(),
         },
       },
@@ -483,6 +518,7 @@ const processRefundEvent = async (
     return;
   }
 
+  // Ignore pending or unknown Stripe refund states.
   if (refundStatus !== "succeeded") {
     return;
   }
@@ -496,16 +532,7 @@ const processRefundEvent = async (
     );
   }
 
-  if (payment.status !== "PAID") {
-    throw createError(
-      "Payment is not eligible for refund confirmation.",
-      409,
-      "REFUND_PAYMENT_STATE_CONFLICT"
-    );
-  }
-
   if (payment.refundStatus !== "PENDING") {
-    // Never mark an externally initiated refund as an admin refund.
     return;
   }
 
@@ -516,12 +543,13 @@ const processRefundEvent = async (
       _id: payment._id,
       status: "PAID",
       refundStatus: "PENDING",
+      refundAttemptId: payment.refundAttemptId,
     },
     {
       $set: {
         status: "REFUNDED",
         refundStatus: "SUCCEEDED",
-        stripeRefundId: refundId || payment.stripeRefundId || null,
+        stripeRefundId: refundId,
         refundAmount,
         refundedAt: now,
         updatedAt: now,
@@ -536,7 +564,10 @@ const processRefundEvent = async (
       { session: mongoSession }
     );
 
-    if (current?.status !== "REFUNDED") {
+    if (
+      current?.status !== "REFUNDED" ||
+      current?.stripeRefundId !== refundId
+    ) {
       throw createError(
         "Refund confirmation state conflict.",
         409,
@@ -547,9 +578,9 @@ const processRefundEvent = async (
     return;
   }
 
-  // Refund objects may contain the initiating admin's metadata.
+  // Record the admin audit log in the same transaction.
   const adminId =
-  metadata.adminId || payment.refundAdminId || null;
+    metadata.adminId || payment.refundAdminId || null;
 
   if (adminId) {
     await getAuditCollection().insertOne(
@@ -565,7 +596,7 @@ const processRefundEvent = async (
         after: {
           status: "REFUNDED",
           refundStatus: "SUCCEEDED",
-          stripeRefundId: refundId || null,
+          stripeRefundId: refundId,
           refundAmount,
         },
         reason: payment.refundReason || null,
