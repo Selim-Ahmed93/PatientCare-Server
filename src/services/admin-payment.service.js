@@ -1,21 +1,16 @@
 import { ObjectId } from "mongodb";
 import { randomUUID } from "node:crypto";
 
-import {
-  getDatabase,
-  getMongoClient,
-} from "../config/database.js";
+import { getDatabase, getMongoClient } from "../config/database.js";
 
 import { COLLECTIONS } from "../database/collection-names.js";
 import { stripe, isStripeConfigured } from "../config/stripe.js";
 
 const db = () => getDatabase();
 
-const payments = () =>
-  db().collection(COLLECTIONS.PAYMENTS);
+const payments = () => db().collection(COLLECTIONS.PAYMENTS);
 
-const auditLogs = () =>
-  db().collection(COLLECTIONS.ADMIN_AUDIT_LOGS);
+const auditLogs = () => db().collection(COLLECTIONS.ADMIN_AUDIT_LOGS);
 
 const createError = (message, statusCode = 400, code) => {
   const error = new Error(message);
@@ -47,9 +42,7 @@ const createPaymentView = (payment) => ({
   refundStatus: payment.refundStatus || null,
   stripeRefundId: payment.stripeRefundId || null,
   refundAmount:
-    payment.refundAmount != null
-      ? payment.refundAmount / 100
-      : null,
+    payment.refundAmount != null ? payment.refundAmount / 100 : null,
   refundReason: payment.refundReason || null,
   createdAt: payment.createdAt,
   updatedAt: payment.updatedAt,
@@ -57,8 +50,7 @@ const createPaymentView = (payment) => ({
   refundedAt: payment.refundedAt || null,
 });
 
-const escapeRegex = (value) =>
-  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const parsePagination = ({ page = 1, limit = 10 }) => {
   const parsedPage = Number(page);
@@ -71,10 +63,7 @@ const parsePagination = ({ page = 1, limit = 10 }) => {
     parsedLimit < 1 ||
     parsedLimit > 100
   ) {
-    throw createError(
-      "Invalid pagination parameters.",
-      400
-    );
+    throw createError("Invalid pagination parameters.", 400);
   }
 
   return {
@@ -91,12 +80,7 @@ export const getAdminPayments = async (query = {}) => {
   const filter = {};
 
   if (query.status) {
-    const allowedStatuses = [
-      "PENDING",
-      "PAID",
-      "FAILED",
-      "REFUNDED",
-    ];
+    const allowedStatuses = ["PENDING", "PAID", "FAILED", "REFUNDED"];
 
     if (!allowedStatuses.includes(query.status)) {
       throw createError("Invalid payment status.", 400);
@@ -106,11 +90,7 @@ export const getAdminPayments = async (query = {}) => {
   }
 
   if (query.refundStatus) {
-    const allowedRefundStatuses = [
-      "PENDING",
-      "SUCCEEDED",
-      "FAILED",
-    ];
+    const allowedRefundStatuses = ["PENDING", "SUCCEEDED", "FAILED"];
 
     if (!allowedRefundStatuses.includes(query.refundStatus)) {
       throw createError("Invalid refund status.", 400);
@@ -267,11 +247,7 @@ const finalizeSuccessfulRefund = async ({
 };
 
 // Full refund only.
-export const refundAdminPayment = async ({
-  paymentId,
-  adminId,
-  reason,
-}) => {
+export const refundAdminPayment = async ({ paymentId, adminId, reason }) => {
   const id = validateId(paymentId);
 
   if (!isStripeConfigured || !stripe) {
@@ -289,10 +265,7 @@ export const refundAdminPayment = async ({
   const cleanReason = reason?.trim() || null;
 
   if (cleanReason && cleanReason.length > 500) {
-    throw createError(
-      "Refund reason cannot exceed 500 characters.",
-      400
-    );
+    throw createError("Refund reason cannot exceed 500 characters.", 400);
   }
 
   const payment = await payments().findOne({
@@ -329,10 +302,7 @@ export const refundAdminPayment = async ({
 
   // PENDING means the previous attempt is unresolved.
   // Only a new payment or a confirmed FAILED attempt is eligible.
-  if (
-    payment.refundStatus &&
-    payment.refundStatus !== "FAILED"
-  ) {
+  if (payment.refundStatus && payment.refundStatus !== "FAILED") {
     throw createError(
       "A refund is already processing or this payment is not eligible for another attempt.",
       409,
@@ -358,6 +328,11 @@ export const refundAdminPayment = async ({
         refundAttemptId,
         refundReason: cleanReason,
         refundAdminId: String(adminId),
+
+        // Clear data from the previous failed attempt.
+        stripeRefundId: null,
+        refundAmount: null,
+
         updatedAt: new Date(),
       },
     }
@@ -391,10 +366,7 @@ export const refundAdminPayment = async ({
   } catch (error) {
     // Keep PENDING when Stripe's result is uncertain.
     // Never start another refund until reconciliation.
-    console.error(
-      "Stripe refund request failed:",
-      error.message
-    );
+    console.error("Stripe refund request failed:", error.message);
 
     throw createError(
       "Refund request could not be confirmed. The refund remains pending for safe reconciliation.",
@@ -475,10 +447,7 @@ export const refundAdminPayment = async ({
   }
 
   // Stripe explicitly failed or canceled the refund.
-  if (
-    refund.status === "failed" ||
-    refund.status === "canceled"
-  ) {
+  if (refund.status === "failed" || refund.status === "canceled") {
     await payments().updateOne(
       {
         _id: id,
@@ -503,7 +472,7 @@ export const refundAdminPayment = async ({
     );
   }
 
-  // Unknown Stripe states remain pending.
+  // Unknown Stripe states remain pending for reconciliation.
   await payments().updateOne(
     {
       _id: id,

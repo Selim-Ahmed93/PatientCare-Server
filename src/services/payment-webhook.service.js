@@ -405,6 +405,7 @@ const processCheckoutFailed = async (
 
 // Process Stripe refund events.
 // Process Stripe refund events.
+// Process Stripe refund events.
 const processRefundEvent = async (
   stripeObject,
   eventType,
@@ -445,13 +446,11 @@ const processRefundEvent = async (
     return;
   }
 
-  // Already completed refunds must not be processed again.
   if (payment.status === "REFUNDED") {
     return;
   }
 
-  // charge.refunded does not contain refund metadata.
-  // Match it against the refund ID already recorded for this attempt.
+  // charge.refunded does not contain refund attempt metadata.
   if (eventType === "charge.refunded") {
     if (!stripeObject.refunded || !payment.stripeRefundId) {
       return;
@@ -470,19 +469,15 @@ const processRefundEvent = async (
     refundStatus = "succeeded";
   }
 
-  // Only process events belonging to the current refund attempt.
-  // An older attempt must never modify a newer attempt.
-  const isMatchingAttempt =
-    (
-      refundAttemptId &&
-      payment.refundAttemptId &&
-      refundAttemptId === payment.refundAttemptId
-    ) ||
-    (
-      refundId &&
-      payment.stripeRefundId &&
-      refundId === payment.stripeRefundId
-    );
+  // Strictly match the current refund attempt.
+  // Never allow an old attempt's event to modify a new attempt.
+  const isMatchingAttempt = refundAttemptId
+    ? refundAttemptId === payment.refundAttemptId
+    : Boolean(
+        refundId &&
+        payment.stripeRefundId &&
+        refundId === payment.stripeRefundId
+      );
 
   if (!isMatchingAttempt) {
     return;
@@ -492,7 +487,7 @@ const processRefundEvent = async (
     return;
   }
 
-  // Handle explicitly failed or canceled refunds.
+  // Handle failed or canceled refunds.
   if (
     refundStatus === "failed" ||
     refundStatus === "canceled"
@@ -518,7 +513,7 @@ const processRefundEvent = async (
     return;
   }
 
-  // Ignore pending or unknown Stripe refund states.
+  // Ignore pending or unknown Stripe states.
   if (refundStatus !== "succeeded") {
     return;
   }
@@ -578,7 +573,6 @@ const processRefundEvent = async (
     return;
   }
 
-  // Record the admin audit log in the same transaction.
   const adminId =
     metadata.adminId || payment.refundAdminId || null;
 
