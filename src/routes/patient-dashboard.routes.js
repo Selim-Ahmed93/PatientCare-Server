@@ -2,6 +2,7 @@ import { Router } from "express";
 
 import {
   getMyDashboard,
+  getMyUpcomingAppointments,
 } from "../controllers/patient-dashboard.controller.js";
 
 import {
@@ -19,11 +20,19 @@ import {
 const createPatientDashboardRoutes = (auth) => {
   const router = Router();
 
+  router.use(
+    authenticate(auth),
+    authorize(USER_ROLES.USER)
+  );
+
   router.get(
     "/dashboard",
-    authenticate(auth),
-    authorize(USER_ROLES.USER),
     getMyDashboard
+  );
+
+  router.get(
+    "/appointments/upcoming",
+    getMyUpcomingAppointments
   );
 
   return router;

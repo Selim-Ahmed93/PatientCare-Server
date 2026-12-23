@@ -34,11 +34,7 @@ export const getPatientDashboard = async (patientId) => {
       {
         $group: {
           _id: null,
-
-          totalAppointments: {
-            $sum: 1,
-          },
-
+          totalAppointments: { $sum: 1 },
           pendingPaymentAppointments: {
             $sum: {
               $cond: [
@@ -48,7 +44,6 @@ export const getPatientDashboard = async (patientId) => {
               ],
             },
           },
-
           upcomingAppointments: {
             $sum: {
               $cond: [
@@ -63,7 +58,6 @@ export const getPatientDashboard = async (patientId) => {
               ],
             },
           },
-
           inProgressAppointments: {
             $sum: {
               $cond: [
@@ -73,7 +67,6 @@ export const getPatientDashboard = async (patientId) => {
               ],
             },
           },
-
           completedAppointments: {
             $sum: {
               $cond: [
@@ -83,7 +76,6 @@ export const getPatientDashboard = async (patientId) => {
               ],
             },
           },
-
           cancelledAppointments: {
             $sum: {
               $cond: [
@@ -93,7 +85,6 @@ export const getPatientDashboard = async (patientId) => {
               ],
             },
           },
-
           expiredAppointments: {
             $sum: {
               $cond: [
@@ -117,14 +108,8 @@ export const getPatientDashboard = async (patientId) => {
       {
         $group: {
           _id: null,
-
-          totalPayments: {
-            $sum: 1,
-          },
-
-          totalPaidAmount: {
-            $sum: "$amount",
-          },
+          totalPayments: { $sum: 1 },
+          totalPaidAmount: { $sum: "$amount" },
         },
       },
     ]).toArray(),
@@ -146,11 +131,127 @@ export const getPatientDashboard = async (patientId) => {
 
     payments: {
       total: payments.totalPayments ?? 0,
-
-      // Database stores payment amounts in minor units.
       totalPaidAmount: (payments.totalPaidAmount ?? 0) / 100,
     },
 
     generatedAt: now,
+  };
+};
+
+// Get upcoming confirmed appointments for the authenticated patient.
+export const getUpcomingAppointments = async (
+  patientId,
+  query = {}
+) => {
+  if (!patientId || typeof patientId !== "string") {
+    const error = new Error("Authenticated patient is required.");
+    error.statusCode = 401;
+    throw error;
+  }
+
+  const page = query.page === undefined ? 1 : Number(query.page);
+  const limit = query.limit === undefined ? 10 : Number(query.limit);
+
+  if (
+    !Number.isInteger(page) ||
+    page < 1 ||
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > 100
+  ) {
+    const error = new Error(
+      "Page must be a positive integer and limit must be between 1 and 100."
+    );
+    error.statusCode = 400;
+    error.code = "INVALID_PAGINATION";
+    throw error;
+  }
+
+  const now = new Date();
+
+  const result = await getCollection(
+    COLLECTIONS.APPOINTMENTS
+  ).aggregate([
+    {
+      $match: {
+        patientId,
+        status: "CONFIRMED",
+        startAt: { $gt: now },
+      },
+    },
+    {
+      $sort: {
+        startAt: 1,
+      },
+    },
+    {
+      $facet: {
+        metadata: [
+          { $count: "total" },
+        ],
+        appointments: [
+          { $skip: (page - 1) * limit },
+          { $limit: limit },
+
+          {
+            $lookup: {
+              from: COLLECTIONS.DOCTOR_PROFILES,
+              localField: "doctorId",
+              foreignField: "_id",
+              pipeline: [
+                {
+                  $project: {
+                    professionalTitle: 1,
+                    specialization: 1,
+                    qualifications: 1,
+                    experienceYears: 1,
+                    clinicName: 1,
+                    location: 1,
+                    averageRating: 1,
+                    totalRatings: 1,
+                  },
+                },
+              ],
+              as: "doctor",
+            },
+          },
+          {
+            $unwind: {
+              path: "$doctor",
+              preserveNullAndEmptyArrays: true,
+            },
+          },
+          {
+            $project: {
+              _id: 1,
+              doctorId: 1,
+              slotId: 1,
+              appointmentDate: 1,
+              startAt: 1,
+              endAt: 1,
+              timeZone: 1,
+              consultationMode: 1,
+              consultationFee: 1,
+              status: 1,
+              createdAt: 1,
+              doctor: 1,
+            },
+          },
+        ],
+      },
+    },
+  ]).toArray();
+
+  const data = result[0] ?? {};
+  const total = data.metadata?.[0]?.total ?? 0;
+
+  return {
+    appointments: data.appointments ?? [],
+    pagination: {
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    },
   };
 };

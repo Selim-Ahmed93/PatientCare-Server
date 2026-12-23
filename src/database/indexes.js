@@ -204,8 +204,9 @@ export const createDatabaseIndexes = async () => {
     {
       collection: COLLECTIONS.APPOINTMENTS,
       indexes: [
-        { key: { patientId: 1, createdAt: -1 } },
-        { key: { doctorId: 1, appointmentDate: 1 } },
+  { key: { patientId: 1, createdAt: -1 } },
+  { key: { patientId: 1, status: 1, startAt: 1 } },
+  { key: { doctorId: 1, appointmentDate: 1 } },
         {
           key: { slotId: 1 },
           options: {
