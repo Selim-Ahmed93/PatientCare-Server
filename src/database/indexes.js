@@ -93,12 +93,76 @@ const migrateAvailabilitySlotUniqueIndex = async (db) => {
   console.log("Old availability slot unique index removed.");
 };
 
+const migrateAppointmentUniqueIndex = async (db) => {
+  const collection = db.collection(COLLECTIONS.APPOINTMENTS);
+
+  const indexName = "slotId_1";
+
+  const existingIndexes = await collection.listIndexes().toArray();
+
+  const existingIndex = existingIndexes.find(
+    (index) => index.name === indexName
+  );
+
+  if (!existingIndex) {
+    return;
+  }
+
+  const expectedKey = { slotId: 1 };
+
+  if (
+    JSON.stringify(existingIndex.key) !== JSON.stringify(expectedKey)
+  ) {
+    throw new Error(
+      "Unexpected appointment slot unique index key. " +
+        "Manual database inspection is required."
+    );
+  }
+
+  const expectedStatuses = [
+    "PENDING_PAYMENT",
+    "CONFIRMED",
+    "IN_PROGRESS",
+    "COMPLETED",
+  ];
+
+  const existingStatuses =
+    existingIndex.partialFilterExpression?.status?.$in;
+
+  const isAlreadyMigrated =
+    existingIndex.unique === true &&
+    Array.isArray(existingStatuses) &&
+    expectedStatuses.every((status) =>
+      existingStatuses.includes(status)
+    ) &&
+    existingStatuses.length === expectedStatuses.length;
+
+  if (isAlreadyMigrated) {
+    return;
+  }
+
+  const documentCount = await collection.countDocuments();
+
+  if (documentCount > 0) {
+    throw new Error(
+      "Appointment slot unique index requires migration, " +
+        "but appointment documents already exist. " +
+        "A manual data migration is required."
+    );
+  }
+
+  await collection.dropIndex(indexName);
+
+  console.log("Old appointment slot unique index removed.");
+};
+
 export const createDatabaseIndexes = async () => {
   const db = getDatabase();
 
-  // Availability slot index migrations must run before index creation.
+  // Index migrations must run before index creation.
   await migrateAvailabilitySlotIndexes(db);
   await migrateAvailabilitySlotUniqueIndex(db);
+  await migrateAppointmentUniqueIndex(db);
 
   const indexDefinitions = [
     {
@@ -148,13 +212,19 @@ export const createDatabaseIndexes = async () => {
             unique: true,
             partialFilterExpression: {
               status: {
-                $in: ["PENDING", "CONFIRMED", "IN_PROGRESS"],
+                $in: [
+                  "PENDING_PAYMENT",
+                  "CONFIRMED",
+                  "IN_PROGRESS",
+                  "COMPLETED",
+                ],
               },
             },
           },
         },
         { key: { status: 1, createdAt: -1 } },
         { key: { paymentStatus: 1 } },
+        { key: { holdExpiresAt: 1 } },
       ],
     },
     {
