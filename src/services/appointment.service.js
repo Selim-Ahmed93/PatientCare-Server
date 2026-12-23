@@ -495,19 +495,14 @@ export const cancelAppointment = async (
 };
 
 // Get the authenticated doctor's appointment queue.
-export const getDoctorAppointments = async (
-  userId,
-  filters = {}
-) => {
+export const getDoctorAppointments = async (userId, filters = {}) => {
   const { page, limit } = validatePagination(filters);
 
   const doctor = await getDoctorProfileForUser(userId);
 
   const filter = {
     doctorId: doctor._id,
-    status: {
-      $in: DOCTOR_QUEUE_STATUSES,
-    },
+    status: { $in: DOCTOR_QUEUE_STATUSES },
   };
 
   if (filters.status) {
@@ -527,12 +522,73 @@ export const getDoctorAppointments = async (
   const [total, appointments] = await Promise.all([
     collection.countDocuments(filter),
 
-    collection
-      .find(filter)
-      .sort({ appointmentDate: 1 })
-      .skip((page - 1) * limit)
-      .limit(limit)
-      .toArray(),
+    collection.aggregate([
+      { $match: filter },
+
+      { $sort: { appointmentDate: 1 } },
+
+      { $skip: (page - 1) * limit },
+
+      { $limit: limit },
+
+      {
+        $lookup: {
+          from: "user",
+          let: { patientId: "$patientId" },
+          pipeline: [
+            {
+              $match: {
+                $expr: {
+                  $eq: ["$_id", "$$patientId"],
+                },
+              },
+            },
+            {
+              $project: {
+                _id: 0,
+                name: 1,
+                phone: 1,
+                image: 1,
+              },
+            },
+            { $limit: 1 },
+          ],
+          as: "patientAccount",
+        },
+      },
+
+      {
+        $addFields: {
+          patient: {
+            id: "$patientId",
+            name: {
+              $ifNull: [
+                { $arrayElemAt: ["$patientAccount.name", 0] },
+                "Patient",
+              ],
+            },
+            phone: {
+              $ifNull: [
+                { $arrayElemAt: ["$patientAccount.phone", 0] },
+                null,
+              ],
+            },
+            image: {
+              $ifNull: [
+                { $arrayElemAt: ["$patientAccount.image", 0] },
+                null,
+              ],
+            },
+          },
+        },
+      },
+
+      {
+        $project: {
+          patientAccount: 0,
+        },
+      },
+    ]).toArray(),
   ]);
 
   return {
