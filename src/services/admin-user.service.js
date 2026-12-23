@@ -279,19 +279,7 @@ const updateUserField = async ({
       }
 
       // Keep doctor account status synchronized with user status.
-      if (field === "status") {
-        await doctorProfiles().updateOne(
-          { userId: targetId },
-          {
-            $set: {
-              accountStatus: value,
-              updatedAt: now,
-            },
-          },
-          { session }
-        );
-      }
-
+     
       await auditLogs().insertOne(
         {
           adminId: actorId,
