@@ -4,6 +4,9 @@ import helmet from "helmet";
 import morgan from "morgan";
 import { toNodeHandler } from "better-auth/node";
 import createAppointmentRoutes from "./routes/appointment.routes.js";
+import {
+  handleStripeWebhook,
+} from "./controllers/payment-webhook.controller.js";
 
 import {
   createAdminAppointmentRoutes,
@@ -18,6 +21,7 @@ import createAuthRoutes from "./routes/auth.routes.js";
 import createDepartmentRoutes from "./routes/department.routes.js";
 import createDoctorRoutes from "./routes/doctor.routes.js";
 import createSlotRoutes from "./routes/slot.routes.js";
+import createPaymentRoutes from "./routes/payment.routes.js";
 
 import {
   createAdminDoctorVerificationRoutes,
@@ -44,6 +48,13 @@ export const createApp = (auth) => {
 
   // BetterAuth handler (must be before body parsers)
   app.all("/api/auth/*splat", toNodeHandler(auth));
+
+  // Stripe webhook must receive the raw request body.
+app.post(
+  "/api/v1/payments/webhook",
+  express.raw({ type: "application/json" }),
+  handleStripeWebhook
+);
 
   // Body parsers for application APIs
   app.use(express.json({ limit: "1mb" }));
@@ -81,6 +92,12 @@ app.use(
 app.use(
   "/api/v1/admin/appointments",
   createAdminAppointmentRoutes(auth)
+);
+
+// Payment routes
+app.use(
+  "/api/v1/payments",
+  createPaymentRoutes(auth)
 );
 
   // Admin Doctor Verification routes

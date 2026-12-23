@@ -36,6 +36,13 @@ export const env = {
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
   GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
 
+  // Stripe Configuration
+  STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY || "",
+  STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET || "",
+  STRIPE_CURRENCY: (
+    process.env.STRIPE_CURRENCY || "bdt"
+  ).toLowerCase(),
+
   // AWS S3 Configuration
   AWS_REGION: process.env.AWS_REGION || "",
   AWS_S3_BUCKET: process.env.AWS_S3_BUCKET || "",
