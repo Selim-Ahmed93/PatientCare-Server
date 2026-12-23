@@ -3,6 +3,11 @@ import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
 import { toNodeHandler } from "better-auth/node";
+import createAppointmentRoutes from "./routes/appointment.routes.js";
+
+import {
+  createAdminAppointmentRoutes,
+} from "./routes/admin-appointment.routes.js";
 
 import { env } from "./config/env.js";
 import healthRoutes from "./routes/health.routes.js";
@@ -66,6 +71,17 @@ export const createApp = (auth) => {
 
   // Slot management routes
   app.use("/api/v1/slots", createSlotRoutes(auth));
+  // Appointment management routes
+app.use(
+  "/api/v1/appointments",
+  createAppointmentRoutes(auth)
+);
+
+// Admin Appointment routes
+app.use(
+  "/api/v1/admin/appointments",
+  createAdminAppointmentRoutes(auth)
+);
 
   // Admin Doctor Verification routes
   app.use(

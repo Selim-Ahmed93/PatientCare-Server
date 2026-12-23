@@ -12,6 +12,11 @@ import { seedDepartments } from "./database/seeds/departments.seed.js";
 import { createAuth } from "./config/auth.js";
 import { createApp } from "./app.js";
 
+import {
+  startAppointmentExpirationWorker,
+  stopAppointmentExpirationWorker,
+} from "./workers/appointment-expiration.worker.js";
+
 let server;
 let isShuttingDown = false;
 
@@ -48,12 +53,31 @@ const startServer = async () => {
       console.log("BetterAuth: Initialized");
       console.log("Express: Ready");
       console.log("----------------------------------");
+
+      // Step 8: Start appointment expiration worker
+      startAppointmentExpirationWorker();
+    });
+
+    server.on("error", (error) => {
+      console.error("HTTP server error:", error);
     });
   } catch (error) {
     console.error("Server startup failed:", error);
 
+    await stopAppointmentExpirationWorker().catch(
+      (workerError) => {
+        console.error(
+          "Worker shutdown failed:",
+          workerError
+        );
+      }
+    );
+
     await closeDatabase().catch((closeError) => {
-      console.error("Database shutdown failed:", closeError);
+      console.error(
+        "Database shutdown failed:",
+        closeError
+      );
     });
 
     process.exit(1);
@@ -68,21 +92,40 @@ const shutdown = async (signal) => {
 
   console.log(`${signal} received. Shutting down...`);
 
+  // Stop worker before closing MongoDB.
+  await stopAppointmentExpirationWorker().catch(
+    (error) => {
+      console.error(
+        "Worker shutdown failed:",
+        error
+      );
+    }
+  );
+
   if (server) {
     server.close(async (error) => {
       if (error) {
-        console.error("HTTP server shutdown failed:", error);
+        console.error(
+          "HTTP server shutdown failed:",
+          error
+        );
       }
 
       await closeDatabase().catch((closeError) => {
-        console.error("Database shutdown failed:", closeError);
+        console.error(
+          "Database shutdown failed:",
+          closeError
+        );
       });
 
       process.exit(error ? 1 : 0);
     });
   } else {
     await closeDatabase().catch((error) => {
-      console.error("Database shutdown failed:", error);
+      console.error(
+        "Database shutdown failed:",
+        error
+      );
     });
 
     process.exit(0);
