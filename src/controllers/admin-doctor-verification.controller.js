@@ -7,14 +7,6 @@ import {
   reactivateDoctor,
 } from "../services/admin-doctor-verification.service.js";
 
-const handleError = (error, next) => {
-  if (error.statusCode) {
-    return error;
-  }
-
-  return next(error);
-};
-
 export const getPendingDoctors = async (req, res, next) => {
   try {
     const result = await getPendingDoctorApplications({
@@ -28,7 +20,7 @@ export const getPendingDoctors = async (req, res, next) => {
       data: result,
     });
   } catch (error) {
-    return handleError(error, next);
+    return next(error);
   }
 };
 
@@ -44,7 +36,7 @@ export const getDoctorDetails = async (req, res, next) => {
       data: result,
     });
   } catch (error) {
-    return handleError(error, next);
+    return next(error);
   }
 };
 
@@ -61,7 +53,7 @@ export const approveDoctorApplication = async (req, res, next) => {
       data: result,
     });
   } catch (error) {
-    return handleError(error, next);
+    return next(error);
   }
 };
 
@@ -79,7 +71,7 @@ export const rejectDoctorApplication = async (req, res, next) => {
       data: result,
     });
   } catch (error) {
-    return handleError(error, next);
+    return next(error);
   }
 };
 
@@ -97,7 +89,7 @@ export const suspendDoctorAccount = async (req, res, next) => {
       data: result,
     });
   } catch (error) {
-    return handleError(error, next);
+    return next(error);
   }
 };
 
@@ -114,6 +106,6 @@ export const reactivateDoctorAccount = async (req, res, next) => {
       data: result,
     });
   } catch (error) {
-    return handleError(error, next);
+    return next(error);
   }
 };
