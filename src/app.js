@@ -22,6 +22,7 @@ import createDepartmentRoutes from "./routes/department.routes.js";
 import createDoctorRoutes from "./routes/doctor.routes.js";
 import createSlotRoutes from "./routes/slot.routes.js";
 import createPaymentRoutes from "./routes/payment.routes.js";
+import createPatientDashboardRoutes from "./routes/patient-dashboard.routes.js";
 
 import {
   createAdminDoctorVerificationRoutes,
@@ -105,7 +106,11 @@ app.use(
     "/api/v1/admin/doctors",
     createAdminDoctorVerificationRoutes(auth)
   );
-
+// Patient Dashboard routes
+app.use(
+  "/api/v1/patients",
+  createPatientDashboardRoutes(auth)
+);
   // Error handling
   app.use(notFoundHandler);
   app.use(errorHandler);
