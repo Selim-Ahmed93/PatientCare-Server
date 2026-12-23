@@ -153,9 +153,9 @@ export const getUpcomingAppointments = async (
   const limit = query.limit === undefined ? 10 : Number(query.limit);
 
   if (
-    !Number.isInteger(page) ||
+    !Number.isSafeInteger(page) ||
     page < 1 ||
-    !Number.isInteger(limit) ||
+    !Number.isSafeInteger(limit) ||
     limit < 1 ||
     limit > 100
   ) {
@@ -192,7 +192,6 @@ export const getUpcomingAppointments = async (
         appointments: [
           { $skip: (page - 1) * limit },
           { $limit: limit },
-
           {
             $lookup: {
               from: COLLECTIONS.DOCTOR_PROFILES,
@@ -225,7 +224,6 @@ export const getUpcomingAppointments = async (
             $project: {
               _id: 1,
               doctorId: 1,
-              slotId: 1,
               appointmentDate: 1,
               startAt: 1,
               endAt: 1,
@@ -271,9 +269,9 @@ export const getPatientAppointmentHistory = async (
   const limit = query.limit === undefined ? 10 : Number(query.limit);
 
   if (
-    !Number.isInteger(page) ||
+    !Number.isSafeInteger(page) ||
     page < 1 ||
-    !Number.isInteger(limit) ||
+    !Number.isSafeInteger(limit) ||
     limit < 1 ||
     limit > 100
   ) {
