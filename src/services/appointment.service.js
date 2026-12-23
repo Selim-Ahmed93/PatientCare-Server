@@ -627,9 +627,10 @@ export const completeAppointment = async (
           doctorId: doctor._id,
           status: "IN_PROGRESS",
         },
-        {
+               {
           $set: {
             status: "COMPLETED",
+            completedAt: new Date(),
             updatedAt: new Date(),
           },
         },
