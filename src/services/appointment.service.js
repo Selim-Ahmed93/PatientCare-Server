@@ -598,6 +598,7 @@ export const getDoctorAppointments = async (userId, filters = {}) => {
 };
 
 // Start a confirmed appointment assigned to this doctor.
+// Start a confirmed appointment.
 export const startAppointment = async (
   userId,
   appointmentId
@@ -630,6 +631,7 @@ export const startAppointment = async (
         {
           $set: {
             status: "IN_PROGRESS",
+            startedAt: new Date(),
             updatedAt: new Date(),
           },
         },
@@ -653,6 +655,7 @@ export const startAppointment = async (
   }
 };
 
+// Complete an appointment currently in progress.
 // Complete an appointment currently in progress.
 export const completeAppointment = async (
   userId,
@@ -683,7 +686,7 @@ export const completeAppointment = async (
           doctorId: doctor._id,
           status: "IN_PROGRESS",
         },
-               {
+        {
           $set: {
             status: "COMPLETED",
             completedAt: new Date(),
