@@ -15,6 +15,7 @@ import {
 import { env } from "./config/env.js";
 import healthRoutes from "./routes/health.routes.js";
 import { notFoundHandler } from "./middlewares/not-found.middleware.js";
+import createAdminAuditLogRoutes from "./routes/admin-audit-log.routes.js";
 import { errorHandler } from "./middlewares/error.middleware.js";
 import createAdminDashboardRoutes from "./routes/admin-dashboard.routes.js";
 import createAdminPaymentRoutes from "./routes/admin-payment.routes.js";
@@ -126,6 +127,11 @@ app.use(
 app.use(
   "/api/v1/patients",
   createPatientDashboardRoutes(auth)
+);
+// Admin Audit Log routes
+app.use(
+  "/api/v1/admin/audit-logs",
+  createAdminAuditLogRoutes(auth)
 );
 
 // Operator Dashboard routes
