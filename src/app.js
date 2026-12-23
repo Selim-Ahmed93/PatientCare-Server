@@ -25,6 +25,7 @@ import createSlotRoutes from "./routes/slot.routes.js";
 import createPaymentRoutes from "./routes/payment.routes.js";
 import createPatientDashboardRoutes from "./routes/patient-dashboard.routes.js";
 import createOperatorDashboardRoutes from "./routes/operator-dashboard.routes.js";
+import createAdminUserRoutes from "./routes/admin-user.routes.js";
 import {
   createAdminDoctorVerificationRoutes,
 } from "./routes/admin-doctor-verification.routes.js";
@@ -101,7 +102,11 @@ app.use(
   "/api/v1/admin",
   createAdminDashboardRoutes(auth)
 );
-
+// Admin User Management routes
+app.use(
+  "/api/v1/admin/users",
+  createAdminUserRoutes(auth)
+);
 // Payment routes
 app.use(
   "/api/v1/payments",
