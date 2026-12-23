@@ -16,6 +16,7 @@ import { env } from "./config/env.js";
 import healthRoutes from "./routes/health.routes.js";
 import { notFoundHandler } from "./middlewares/not-found.middleware.js";
 import { errorHandler } from "./middlewares/error.middleware.js";
+import createAdminDashboardRoutes from "./routes/admin-dashboard.routes.js";
 
 import createAuthRoutes from "./routes/auth.routes.js";
 import createDepartmentRoutes from "./routes/department.routes.js";
@@ -93,6 +94,12 @@ app.use(
 app.use(
   "/api/v1/admin/appointments",
   createAdminAppointmentRoutes(auth)
+);
+
+// Admin Dashboard routes
+app.use(
+  "/api/v1/admin",
+  createAdminDashboardRoutes(auth)
 );
 
 // Payment routes
