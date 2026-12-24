@@ -32,6 +32,43 @@ const validateDoctorId = (doctorId) => {
   return new ObjectId(doctorId);
 };
 
+const HEX_OBJECT_ID_PATTERN = /^[a-f\d]{24}$/i;
+
+// doctorProfiles.userId is stored as a hex string, while BetterAuth
+// stores user._id as an ObjectId. Support legacy stored IDs too.
+const buildUserLookupFilter = (profileUserId) => {
+  if (profileUserId instanceof ObjectId) {
+    return {
+      _id: {
+        $in: [profileUserId, profileUserId.toHexString()],
+      },
+    };
+  }
+
+  if (
+    typeof profileUserId === "string" &&
+    HEX_OBJECT_ID_PATTERN.test(profileUserId)
+  ) {
+    return {
+      _id: {
+        $in: [
+          ...new Set([
+            new ObjectId(profileUserId),
+            profileUserId,
+            profileUserId.toLowerCase(),
+          ]),
+        ],
+      },
+    };
+  }
+
+  if (typeof profileUserId === "string" && profileUserId.length > 0) {
+    return { _id: profileUserId };
+  }
+
+  return null;
+};
+
 const createAuditLog = ({
   adminId,
   action,
@@ -112,18 +149,18 @@ export const getDoctorVerificationDetails = async (doctorId) => {
     throw createError("Doctor application not found.", 404);
   }
 
-  const user = await users().findOne(
-    { _id: profile.userId },
-    {
-      projection: {
-        _id: 1,
-        name: 1,
-        email: 1,
-        role: 1,
-        status: 1,
-      },
-    }
-  );
+  const userFilter = buildUserLookupFilter(profile.userId);
+  const user = userFilter
+    ? await users().findOne(userFilter, {
+        projection: {
+          _id: 1,
+          name: 1,
+          email: 1,
+          role: 1,
+          status: 1,
+        },
+      })
+    : null;
 
   if (!user) {
     throw createError("Associated user account not found.", 404);
@@ -179,10 +216,10 @@ const updateDoctorStatus = async ({
         throw createError("Doctor application not found.", 404);
       }
 
-      const user = await users().findOne(
-        { _id: profile.userId },
-        { session }
-      );
+      const userFilter = buildUserLookupFilter(profile.userId);
+      const user = userFilter
+        ? await users().findOne(userFilter, { session })
+        : null;
 
       if (!user) {
         throw createError("Associated user account not found.", 404);
@@ -356,13 +393,15 @@ const updateDoctorStatus = async ({
         );
       }
 
-      const userResult = await users().updateOne(
-        { _id: profile.userId },
-        {
-          $set: userUpdate,
-        },
-        { session }
-      );
+      const userResult = userFilter
+        ? await users().updateOne(
+            userFilter,
+            {
+              $set: userUpdate,
+            },
+            { session }
+          )
+        : { matchedCount: 0 };
 
       if (userResult.matchedCount !== 1) {
         throw createError(

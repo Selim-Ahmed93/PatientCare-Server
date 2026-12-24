@@ -961,7 +961,347 @@ const run = async () => {
   });
 
   console.log("PASS: Empty admin dataset returns zero values");
-  console.log("All analytics tests passed.");
+
+  // 8. Admin ID compatibility regressions (PC-01 and PC-06).
+  const regressionNow = new Date();
+  const regressionDepartmentId = new ObjectId();
+
+  await database.collection(COLLECTIONS.DEPARTMENTS).insertOne({
+    _id: regressionDepartmentId,
+    name: "Regression Medicine",
+    slug: "regression-medicine",
+    isActive: true,
+    createdAt: regressionNow,
+    updatedAt: regressionNow,
+  });
+
+  const pendingDoctorUserId = new ObjectId();
+  const rejectDoctorUserId = new ObjectId();
+  const orphanDoctorProfileUserId = new ObjectId();
+  const approvedPromotionUserId = new ObjectId();
+  const pendingPromotionUserId = new ObjectId();
+  const noProfileUserId = new ObjectId();
+
+  const regressionUser = (id, name, email) => ({
+    _id: id,
+    name,
+    email,
+    role: "USER",
+    status: "ACTIVE",
+    createdAt: regressionNow,
+    updatedAt: regressionNow,
+  });
+
+  await database.collection("user").insertMany([
+    regressionUser(
+      pendingDoctorUserId,
+      "Pending Doctor",
+      "pending-doctor@test.local"
+    ),
+    regressionUser(
+      rejectDoctorUserId,
+      "Reject Doctor",
+      "reject-doctor@test.local"
+    ),
+    regressionUser(
+      approvedPromotionUserId,
+      "Promotable Doctor",
+      "promotable-doctor@test.local"
+    ),
+    regressionUser(
+      pendingPromotionUserId,
+      "Pending Promotion Doctor",
+      "pending-promotion@test.local"
+    ),
+    regressionUser(
+      noProfileUserId,
+      "User Without Profile",
+      "no-profile@test.local"
+    ),
+  ]);
+
+  const regressionDoctorProfile = ({
+    userId,
+    title,
+    verificationStatus = "PENDING",
+    accountStatus = "ACTIVE",
+  }) => ({
+    _id: new ObjectId(),
+    userId,
+    professionalTitle: title,
+    specialization: "Regression Medicine",
+    departmentId: regressionDepartmentId,
+    verificationStatus,
+    accountStatus,
+    isVerified: verificationStatus === "APPROVED",
+    verificationDocuments: [],
+    createdAt: regressionNow,
+    updatedAt: regressionNow,
+  });
+
+  const pendingDoctorProfile = regressionDoctorProfile({
+    userId: pendingDoctorUserId.toString(),
+    title: "Pending Physician",
+  });
+  const rejectDoctorProfile = regressionDoctorProfile({
+    userId: rejectDoctorUserId.toString(),
+    title: "Rejected Physician",
+  });
+  const orphanDoctorProfile = regressionDoctorProfile({
+    userId: orphanDoctorProfileUserId.toString(),
+    title: "Orphan Physician",
+  });
+  const approvedPromotionProfile = regressionDoctorProfile({
+    userId: approvedPromotionUserId.toString(),
+    title: "Promotable Physician",
+    verificationStatus: "APPROVED",
+  });
+  const pendingPromotionProfile = regressionDoctorProfile({
+    userId: pendingPromotionUserId.toString(),
+    title: "Pending Promotable Physician",
+  });
+
+  await database
+    .collection(COLLECTIONS.DOCTOR_PROFILES)
+    .insertMany([
+      pendingDoctorProfile,
+      rejectDoctorProfile,
+      orphanDoctorProfile,
+      approvedPromotionProfile,
+      pendingPromotionProfile,
+    ]);
+
+  // PC-01 success: details resolve the ObjectId user from a string profile userId.
+  response = await request(
+    `/api/v1/admin/doctors/${pendingDoctorProfile._id.toString()}`,
+    "admin"
+  );
+  expectStatus(
+    response,
+    200,
+    "Doctor verification details with string profile userId"
+  );
+  assert.equal(
+    response.body.data.user._id,
+    pendingDoctorUserId.toString()
+  );
+  assert.equal(response.body.data.user.email, "pending-doctor@test.local");
+  assert.equal(
+    response.body.data.profile._id,
+    pendingDoctorProfile._id.toString()
+  );
+
+  // PC-01 success: approve, suspend, and reactivate update the ObjectId user.
+  response = await request(
+    `/api/v1/admin/doctors/${pendingDoctorProfile._id.toString()}/approve`,
+    "admin",
+    { method: "PATCH" }
+  );
+  expectStatus(response, 200, "Approve doctor with string profile userId");
+  assert.equal(response.body.data.verificationStatus, "APPROVED");
+  assert.equal(response.body.data.role, "OPERATOR");
+
+  let updatedUser = await database
+    .collection("user")
+    .findOne({ _id: pendingDoctorUserId });
+  assert.equal(updatedUser.role, "OPERATOR");
+  assert.equal(updatedUser.status, "ACTIVE");
+
+  response = await request(
+    `/api/v1/admin/doctors/${pendingDoctorProfile._id.toString()}/suspend`,
+    "admin",
+    {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reason: "Regression suspension" }),
+    }
+  );
+  expectStatus(response, 200, "Suspend doctor with string profile userId");
+  assert.equal(response.body.data.accountStatus, "SUSPENDED");
+  assert.equal(response.body.data.userStatus, "SUSPENDED");
+
+  updatedUser = await database
+    .collection("user")
+    .findOne({ _id: pendingDoctorUserId });
+  assert.equal(updatedUser.status, "SUSPENDED");
+
+  response = await request(
+    `/api/v1/admin/doctors/${pendingDoctorProfile._id.toString()}/reactivate`,
+    "admin",
+    { method: "PATCH" }
+  );
+  expectStatus(response, 200, "Reactivate doctor with string profile userId");
+  assert.equal(response.body.data.accountStatus, "ACTIVE");
+  assert.equal(response.body.data.userStatus, "ACTIVE");
+
+  updatedUser = await database
+    .collection("user")
+    .findOne({ _id: pendingDoctorUserId });
+  assert.equal(updatedUser.status, "ACTIVE");
+
+  // PC-01 success: reject still updates the ObjectId user through the transaction.
+  response = await request(
+    `/api/v1/admin/doctors/${rejectDoctorProfile._id.toString()}/reject`,
+    "admin",
+    {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reason: "Incomplete credentials" }),
+    }
+  );
+  expectStatus(response, 200, "Reject doctor with string profile userId");
+  assert.equal(response.body.data.verificationStatus, "REJECTED");
+  assert.equal(response.body.data.userStatus, "ACTIVE");
+
+  updatedUser = await database
+    .collection("user")
+    .findOne({ _id: rejectDoctorUserId });
+  assert.equal(updatedUser.role, "USER");
+  assert.equal(updatedUser.status, "ACTIVE");
+
+  // PC-01 invalid cases: malformed, missing, and orphaned references.
+  response = await request(
+    "/api/v1/admin/doctors/not-an-object-id",
+    "admin"
+  );
+  expectStatus(response, 400, "Invalid doctor ID format");
+
+  response = await request(
+    `/api/v1/admin/doctors/${new ObjectId().toString()}`,
+    "admin"
+  );
+  expectStatus(response, 404, "Missing doctor profile");
+
+  response = await request(
+    `/api/v1/admin/doctors/${orphanDoctorProfile._id.toString()}`,
+    "admin"
+  );
+  expectStatus(response, 404, "Doctor profile with missing user account");
+  assert.equal(response.body.message, "Associated user account not found.");
+
+  response = await request(
+    `/api/v1/admin/doctors/${orphanDoctorProfile._id.toString()}/approve`,
+    "admin",
+    { method: "PATCH" }
+  );
+  expectStatus(
+    response,
+    404,
+    "Approve doctor with missing user account"
+  );
+  assert.equal(response.body.message, "Associated user account not found.");
+
+  const orphanAfterFailure = await database
+    .collection(COLLECTIONS.DOCTOR_PROFILES)
+    .findOne({ _id: orphanDoctorProfile._id });
+  assert.equal(orphanAfterFailure.verificationStatus, "PENDING");
+
+  // PC-06 success: user details resolve a string profile userId.
+  response = await request(
+    `/api/v1/admin/users/${approvedPromotionUserId.toString()}`,
+    "admin"
+  );
+  expectStatus(
+    response,
+    200,
+    "Admin user details with string profile userId"
+  );
+  assert.equal(response.body.data.user.id, approvedPromotionUserId.toString());
+  assert.equal(
+    response.body.data.doctorProfile.verificationStatus,
+    "APPROVED"
+  );
+  assert.equal(
+    response.body.data.doctorProfile.professionalTitle,
+    "Promotable Physician"
+  );
+
+  response = await request(
+    `/api/v1/admin/users/${noProfileUserId.toString()}`,
+    "admin"
+  );
+  expectStatus(response, 200, "Admin user details without doctor profile");
+  assert.equal(response.body.data.user.id, noProfileUserId.toString());
+  assert.equal(response.body.data.doctorProfile, null);
+
+  // PC-06 success: promote a user with an approved active string-linked profile.
+  response = await request(
+    `/api/v1/admin/users/${approvedPromotionUserId.toString()}/role`,
+    "admin",
+    {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        role: "OPERATOR",
+        reason: "Approved doctor promotion",
+      }),
+    }
+  );
+  expectStatus(
+    response,
+    200,
+    "Promote approved doctor with string profile userId"
+  );
+  assert.equal(
+    response.body.data.userId,
+    approvedPromotionUserId.toString()
+  );
+  assert.equal(response.body.data.role, "OPERATOR");
+
+  updatedUser = await database
+    .collection("user")
+    .findOne({ _id: approvedPromotionUserId });
+  assert.equal(updatedUser.role, "OPERATOR");
+
+  const promotionAuditLog = await database
+    .collection(COLLECTIONS.ADMIN_AUDIT_LOGS)
+    .findOne({
+      action: "USER_ROLE_UPDATED",
+      targetId: approvedPromotionUserId,
+    });
+  assert.ok(promotionAuditLog, "Promotion must write an audit log");
+
+  // PC-06 invalid cases: bad IDs, missing user, and ineligible profile.
+  response = await request(
+    "/api/v1/admin/users/not-an-object-id",
+    "admin"
+  );
+  expectStatus(response, 400, "Invalid admin user ID format");
+
+  response = await request(
+    `/api/v1/admin/users/${new ObjectId().toString()}`,
+    "admin"
+  );
+  expectStatus(response, 404, "Missing admin user");
+
+  response = await request(
+    `/api/v1/admin/users/${pendingPromotionUserId.toString()}/role`,
+    "admin",
+    {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ role: "OPERATOR" }),
+    }
+  );
+  expectStatus(
+    response,
+    409,
+    "Promote user without approved active doctor profile"
+  );
+  assert.equal(
+    response.body.message,
+    "Only users with an approved and active doctor profile can become operators."
+  );
+
+  updatedUser = await database
+    .collection("user")
+    .findOne({ _id: pendingPromotionUserId });
+  assert.equal(updatedUser.role, "USER");
+
+  console.log(
+    "PASS: Admin ID compatibility regressions (PC-01 and PC-06)"
+  );
+  console.log("All analytics and admin ID compatibility tests passed.");
 };
 
 try {

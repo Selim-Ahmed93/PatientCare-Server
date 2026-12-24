@@ -28,6 +28,43 @@ const validateId = (id) => {
   return new ObjectId(id);
 };
 
+const HEX_OBJECT_ID_PATTERN = /^[a-f\d]{24}$/i;
+
+// doctorProfiles.userId is stored as a hex string, while BetterAuth
+// stores user._id as an ObjectId. Support legacy stored IDs too.
+const buildDoctorProfileUserFilter = (userId) => {
+  if (userId instanceof ObjectId) {
+    return {
+      userId: {
+        $in: [
+          userId,
+          userId.toHexString(),
+          userId.toHexString().toUpperCase(),
+        ],
+      },
+    };
+  }
+
+  if (
+    typeof userId === "string" &&
+    HEX_OBJECT_ID_PATTERN.test(userId)
+  ) {
+    return {
+      userId: {
+        $in: [
+          ...new Set([
+            new ObjectId(userId),
+            userId,
+            userId.toLowerCase(),
+          ]),
+        ],
+      },
+    };
+  }
+
+  return { userId };
+};
+
 const userProjection = {
   _id: 1,
   name: 1,
@@ -133,7 +170,7 @@ export const getAdminUserDetails = async (userId) => {
   }
 
   const doctorProfile = await doctorProfiles().findOne(
-    { userId: _id },
+    buildDoctorProfileUserFilter(_id),
     {
       projection: {
         verificationStatus: 1,
@@ -243,7 +280,7 @@ const updateUserField = async ({
       if (field === "role" && value === USER_ROLES.OPERATOR) {
         const approvedProfile = await doctorProfiles().findOne(
           {
-            userId: targetId,
+            ...buildDoctorProfileUserFilter(targetId),
             verificationStatus: "APPROVED",
             accountStatus: ACCOUNT_STATUS.ACTIVE,
           },
