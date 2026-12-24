@@ -1,6 +1,7 @@
 import { Router } from "express";
 
 import { getAdminDashboard } from "../controllers/admin-dashboard.controller.js";
+import { getAdminAnalytics } from "../controllers/analytics.controller.js";
 
 import { authenticate } from "../middlewares/auth.middleware.js";
 import { authorize } from "../middlewares/role.middleware.js";
@@ -13,6 +14,7 @@ const createAdminDashboardRoutes = (auth) => {
   router.use(authorize(USER_ROLES.ADMIN));
 
   router.get("/stats", getAdminDashboard);
+  router.get("/analytics", getAdminAnalytics);
 
   return router;
 };

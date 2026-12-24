@@ -241,7 +241,10 @@ export const createDatabaseIndexes = async () => {
         },
         { key: { appointmentId: 1, createdAt: -1 } },
         { key: { patientId: 1, createdAt: -1 } },
+        { key: { createdAt: -1 } },
         { key: { status: 1 } },
+        { key: { status: 1, paidAt: -1 } },
+        { key: { doctorId: 1, status: 1, paidAt: -1 } },
       ],
     },
     {
