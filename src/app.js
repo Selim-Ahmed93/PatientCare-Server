@@ -19,6 +19,7 @@ import createAdminAuditLogRoutes from "./routes/admin-audit-log.routes.js";
 import { errorHandler } from "./middlewares/error.middleware.js";
 import createAdminDashboardRoutes from "./routes/admin-dashboard.routes.js";
 import createAdminPaymentRoutes from "./routes/admin-payment.routes.js";
+import createAIRoutes from "./routes/ai.routes.js";
 import createAuthRoutes from "./routes/auth.routes.js";
 import createDepartmentRoutes from "./routes/department.routes.js";
 import createDoctorRoutes from "./routes/doctor.routes.js";
@@ -128,6 +129,8 @@ app.use(
   "/api/v1/patients",
   createPatientDashboardRoutes(auth)
 );
+// AI Assistant routes
+app.use("/api/v1/ai", createAIRoutes(auth));
 // Admin Audit Log routes
 app.use(
   "/api/v1/admin/audit-logs",
