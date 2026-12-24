@@ -87,6 +87,117 @@ const createAuditLog = ({
   createdAt: new Date(),
 });
 
+const getAuditTargetIds = (id) => {
+  if (id === null || id === undefined) {
+    return [];
+  }
+
+  const ids = [id];
+
+  if (typeof id.toString === "function") {
+    const stringId = id.toString();
+
+    if (stringId !== id) {
+      ids.push(stringId);
+    }
+  }
+
+  return [...new Set(ids)];
+};
+
+// Legacy doctor suspensions were recorded only in profile suspension fields
+// and the doctor audit log. Require both to match and reject when audit
+// history shows a later independent user status suspension.
+const hasVerifiedLegacyDoctorSuspension = async ({
+  profile,
+  user,
+  session,
+}) => {
+  if (
+    profile.accountStatus !== ACCOUNT_STATUS.SUSPENDED ||
+    profile.verificationStatus !== "APPROVED" ||
+    profile.userStatusSuspended === true ||
+    profile.doctorStatusSuspended === true ||
+    profile.suspendedBy === null ||
+    profile.suspendedBy === undefined ||
+    profile.suspendedBy === "" ||
+    !(profile.suspendedAt instanceof Date) ||
+    Number.isNaN(profile.suspendedAt.getTime())
+  ) {
+    return false;
+  }
+
+  const latestDoctorAudit = await auditLogs().findOne(
+    {
+      targetType: "DOCTOR_PROFILE",
+      targetId: profile._id,
+      action: {
+        $in: ["DOCTOR_SUSPENDED", "DOCTOR_REACTIVATED"],
+      },
+    },
+    {
+      session,
+      sort: { createdAt: -1, _id: -1 },
+      projection: {
+        action: 1,
+        adminId: 1,
+        createdAt: 1,
+      },
+    }
+  );
+
+  if (
+    !latestDoctorAudit ||
+    latestDoctorAudit.action !== "DOCTOR_SUSPENDED" ||
+    latestDoctorAudit.adminId === null ||
+    latestDoctorAudit.adminId === undefined ||
+    String(latestDoctorAudit.adminId) !==
+      String(profile.suspendedBy) ||
+    !(latestDoctorAudit.createdAt instanceof Date) ||
+    Number.isNaN(latestDoctorAudit.createdAt.getTime())
+  ) {
+    return false;
+  }
+
+  const latestUserAudit = await auditLogs().findOne(
+    {
+      targetType: "USER",
+      targetId: {
+        $in: getAuditTargetIds(user._id),
+      },
+      action: "USER_STATUS_UPDATED",
+    },
+    {
+      session,
+      sort: { createdAt: -1, _id: -1 },
+      projection: {
+        createdAt: 1,
+        after: 1,
+      },
+    }
+  );
+
+  if (!latestUserAudit) {
+    return false;
+  }
+
+  if (
+    !(latestUserAudit.createdAt instanceof Date) ||
+    Number.isNaN(latestUserAudit.createdAt.getTime())
+  ) {
+    return false;
+  }
+
+  if (
+    latestUserAudit.createdAt.getTime() >
+    latestDoctorAudit.createdAt.getTime()
+  ) {
+    return false;
+  }
+
+  return latestUserAudit.after?.status === ACCOUNT_STATUS.ACTIVE;
+};
+
 export const getPendingDoctorApplications = async ({
   page = 1,
   limit = 10,
@@ -328,6 +439,8 @@ const updateDoctorStatus = async ({
             suspensionReason: reason?.trim() || null,
             suspendedBy: adminId,
             suspendedAt: now,
+            doctorStatusSuspended: true,
+            userStatusSuspended: false,
             updatedAt: now,
           };
 
@@ -349,6 +462,36 @@ const updateDoctorStatus = async ({
             );
           }
 
+          // Independent user suspension always blocks doctor reactivation.
+          // Only a suspension created by the doctor-specific flow, including
+          // audited legacy records, may reactivate its coupled user status.
+          let canReactivateCoupledSuspension =
+            profile.doctorStatusSuspended === true;
+
+          if (
+            profile.userStatusSuspended !== true &&
+            user.status !== ACCOUNT_STATUS.ACTIVE &&
+            !canReactivateCoupledSuspension
+          ) {
+            canReactivateCoupledSuspension =
+              await hasVerifiedLegacyDoctorSuspension({
+                profile,
+                user,
+                session,
+              });
+          }
+
+          if (
+            profile.userStatusSuspended === true ||
+            (user.status !== ACCOUNT_STATUS.ACTIVE &&
+              !canReactivateCoupledSuspension)
+          ) {
+            throw createError(
+              "Cannot reactivate doctor while the associated user account is suspended.",
+              409
+            );
+          }
+
           expectedVerificationStatus = "APPROVED";
           expectedAccountStatus = ACCOUNT_STATUS.SUSPENDED;
 
@@ -360,6 +503,8 @@ const updateDoctorStatus = async ({
             suspensionReason: null,
             reactivatedBy: adminId,
             reactivatedAt: now,
+            doctorStatusSuspended: false,
+            userStatusSuspended: false,
             updatedAt: now,
           };
 

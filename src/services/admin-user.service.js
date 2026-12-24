@@ -316,7 +316,84 @@ const updateUserField = async ({
       }
 
       // Keep doctor account status synchronized with user status.
-     
+      if (field === "status") {
+        const profile = await doctorProfiles().findOne(
+          buildDoctorProfileUserFilter(targetId),
+          {
+            session,
+            projection: {
+              _id: 1,
+              accountStatus: 1,
+              verificationStatus: 1,
+              userStatusSuspended: 1,
+              doctorStatusSuspended: 1,
+            },
+          }
+        );
+
+        if (profile) {
+          if (value === ACCOUNT_STATUS.SUSPENDED) {
+            if (
+              profile.accountStatus !== ACCOUNT_STATUS.SUSPENDED ||
+              profile.userStatusSuspended !== true
+            ) {
+              const profileUpdate = await doctorProfiles().updateOne(
+                {
+                  _id: profile._id,
+                  accountStatus: profile.accountStatus,
+                },
+                {
+                  $set: {
+                    accountStatus: ACCOUNT_STATUS.SUSPENDED,
+                    userStatusSuspended: true,
+                    updatedAt: now,
+                  },
+                },
+                { session }
+              );
+
+              if (profileUpdate.modifiedCount !== 1) {
+                throw createError(
+                  "Doctor profile was modified by another request. Please retry.",
+                  409
+                );
+              }
+            }
+          } else if (
+            value === ACCOUNT_STATUS.ACTIVE &&
+            profile.userStatusSuspended === true
+          ) {
+            const nextAccountStatus =
+              profile.verificationStatus === "APPROVED" &&
+              profile.doctorStatusSuspended !== true
+                ? ACCOUNT_STATUS.ACTIVE
+                : ACCOUNT_STATUS.SUSPENDED;
+
+            const profileUpdate = await doctorProfiles().updateOne(
+              {
+                _id: profile._id,
+                userStatusSuspended: true,
+              },
+              {
+                $set: {
+                  accountStatus: nextAccountStatus,
+                  userStatusSuspended: false,
+                  updatedAt: now,
+                },
+              },
+              { session }
+            );
+
+            if (profileUpdate.modifiedCount !== 1) {
+              throw createError(
+                "Doctor profile was modified by another request. Please retry.",
+                409
+              );
+            }
+          }
+        }
+      }
+
       await auditLogs().insertOne(
         {
           adminId: actorId,
