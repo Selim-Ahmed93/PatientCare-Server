@@ -44,13 +44,29 @@ const createPaymentView = (payment) => ({
   refundAmount:
     payment.refundAmount != null ? payment.refundAmount / 100 : null,
   refundReason: payment.refundReason || null,
+
+  // Payment reconciliation information.
+  reconciliationRequired:
+    payment.reconciliationRequired === true,
+  reconciliationReason:
+    payment.reconciliationReason || null,
+  reconciliationRequiredAt:
+    payment.reconciliationRequiredAt || null,
+  reconciliationResolvedAt:
+    payment.reconciliationResolvedAt || null,
+  reconciliationResolution:
+    payment.reconciliationResolution || null,
+  reconciledBy:
+    payment.reconciledBy || null,
+
   createdAt: payment.createdAt,
   updatedAt: payment.updatedAt,
   paidAt: payment.paidAt || null,
   refundedAt: payment.refundedAt || null,
 });
 
-const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const escapeRegex = (value) =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const parsePagination = ({ page = 1, limit = 10 }) => {
   const parsedPage = Number(page);
@@ -78,9 +94,15 @@ export const getAdminPayments = async (query = {}) => {
   const { page, limit, skip } = parsePagination(query);
 
   const filter = {};
+  const andConditions = [];
 
   if (query.status) {
-    const allowedStatuses = ["PENDING", "PAID", "FAILED", "REFUNDED"];
+    const allowedStatuses = [
+      "PENDING",
+      "PAID",
+      "FAILED",
+      "REFUNDED",
+    ];
 
     if (!allowedStatuses.includes(query.status)) {
       throw createError("Invalid payment status.", 400);
@@ -90,7 +112,11 @@ export const getAdminPayments = async (query = {}) => {
   }
 
   if (query.refundStatus) {
-    const allowedRefundStatuses = ["PENDING", "SUCCEEDED", "FAILED"];
+    const allowedRefundStatuses = [
+      "PENDING",
+      "SUCCEEDED",
+      "FAILED",
+    ];
 
     if (!allowedRefundStatuses.includes(query.refundStatus)) {
       throw createError("Invalid refund status.", 400);
@@ -103,6 +129,38 @@ export const getAdminPayments = async (query = {}) => {
     filter.patientId = query.patientId;
   }
 
+  // Filter payments by reconciliation state.
+  if (query.reconciliationRequired !== undefined) {
+    const reconciliationValue = query.reconciliationRequired;
+
+    if (
+      reconciliationValue !== "true" &&
+      reconciliationValue !== "false" &&
+      reconciliationValue !== true &&
+      reconciliationValue !== false
+    ) {
+      throw createError(
+        "Invalid reconciliation filter. Use true or false.",
+        400
+      );
+    }
+
+    const required = reconciliationValue === true ||
+      reconciliationValue === "true";
+
+    if (required) {
+      filter.reconciliationRequired = true;
+    } else {
+      // Legacy payments without this field are not pending reconciliation.
+      andConditions.push({
+        $or: [
+          { reconciliationRequired: false },
+          { reconciliationRequired: { $exists: false } },
+        ],
+      });
+    }
+  }
+
   if (query.search) {
     const search = String(query.search).trim();
 
@@ -113,13 +171,19 @@ export const getAdminPayments = async (query = {}) => {
     if (search) {
       const regex = new RegExp(escapeRegex(search), "i");
 
-      filter.$or = [
-        { patientId: regex },
-        { checkoutSessionId: regex },
-        { paymentIntentId: regex },
-        { stripeRefundId: regex },
-      ];
+      andConditions.push({
+        $or: [
+          { patientId: regex },
+          { checkoutSessionId: regex },
+          { paymentIntentId: regex },
+          { stripeRefundId: regex },
+        ],
+      });
     }
+  }
+
+  if (andConditions.length > 0) {
+    filter.$and = andConditions;
   }
 
   const [items, total] = await Promise.all([
@@ -189,6 +253,17 @@ const finalizeSuccessfulRefund = async ({
 
       const now = new Date();
 
+      // Resolve reconciliation only after confirmed full refund.
+      const reconciliationUpdate =
+        payment.reconciliationRequired === true
+          ? {
+              reconciliationRequired: false,
+              reconciliationResolvedAt: now,
+              reconciliationResolution: "FULL_REFUND",
+              reconciledBy: String(adminId),
+            }
+          : {};
+
       const update = await payments().updateOne(
         {
           _id: paymentId,
@@ -206,6 +281,7 @@ const finalizeSuccessfulRefund = async ({
             refundAdminId: String(adminId),
             refundedAt: now,
             updatedAt: now,
+            ...reconciliationUpdate,
           },
         },
         { session }
@@ -234,6 +310,14 @@ const finalizeSuccessfulRefund = async ({
             refundStatus: "SUCCEEDED",
             stripeRefundId: refund.id,
             refundAmount: refund.amount,
+            reconciliationRequired:
+              payment.reconciliationRequired === true
+                ? false
+                : payment.reconciliationRequired ?? false,
+            reconciliationResolution:
+              payment.reconciliationRequired === true
+                ? "FULL_REFUND"
+                : null,
           },
           reason: reason || null,
           createdAt: now,
@@ -247,7 +331,11 @@ const finalizeSuccessfulRefund = async ({
 };
 
 // Full refund only.
-export const refundAdminPayment = async ({ paymentId, adminId, reason }) => {
+export const refundAdminPayment = async ({
+  paymentId,
+  adminId,
+  reason,
+}) => {
   const id = validateId(paymentId);
 
   if (!isStripeConfigured || !stripe) {
@@ -265,7 +353,10 @@ export const refundAdminPayment = async ({ paymentId, adminId, reason }) => {
   const cleanReason = reason?.trim() || null;
 
   if (cleanReason && cleanReason.length > 500) {
-    throw createError("Refund reason cannot exceed 500 characters.", 400);
+    throw createError(
+      "Refund reason cannot exceed 500 characters.",
+      400
+    );
   }
 
   const payment = await payments().findOne({
@@ -366,7 +457,10 @@ export const refundAdminPayment = async ({ paymentId, adminId, reason }) => {
   } catch (error) {
     // Keep PENDING when Stripe's result is uncertain.
     // Never start another refund until reconciliation.
-    console.error("Stripe refund request failed:", error.message);
+    console.error(
+      "Stripe refund request failed:",
+      error.message
+    );
 
     throw createError(
       "Refund request could not be confirmed. The refund remains pending for safe reconciliation.",
@@ -447,7 +541,10 @@ export const refundAdminPayment = async ({ paymentId, adminId, reason }) => {
   }
 
   // Stripe explicitly failed or canceled the refund.
-  if (refund.status === "failed" || refund.status === "canceled") {
+  if (
+    refund.status === "failed" ||
+    refund.status === "canceled"
+  ) {
     await payments().updateOne(
       {
         _id: id,

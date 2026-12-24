@@ -135,6 +135,9 @@ const markPaymentForReconciliation = async (
         paymentIntentId: getPaymentIntentId(stripeSession),
         paidAt: now,
         reconciliationRequired: true,
+        reconciliationReason:
+          "PAYMENT_SUCCEEDED_WITHOUT_APPOINTMENT_CONFIRMATION",
+        reconciliationRequiredAt: now,
         updatedAt: now,
       },
     },
@@ -404,8 +407,6 @@ const processCheckoutFailed = async (
 };
 
 // Process Stripe refund events.
-// Process Stripe refund events.
-// Process Stripe refund events.
 const processRefundEvent = async (
   stripeObject,
   eventType,
@@ -533,6 +534,20 @@ const processRefundEvent = async (
 
   const now = new Date();
 
+  const adminId =
+    metadata.adminId || payment.refundAdminId || null;
+
+  // Resolve reconciliation only after a confirmed full refund.
+  const reconciliationUpdate =
+    payment.reconciliationRequired === true
+      ? {
+          reconciliationRequired: false,
+          reconciliationResolvedAt: now,
+          reconciliationResolution: "FULL_REFUND",
+          reconciledBy: adminId,
+        }
+      : {};
+
   const update = await paymentCollection.updateOne(
     {
       _id: payment._id,
@@ -548,6 +563,7 @@ const processRefundEvent = async (
         refundAmount,
         refundedAt: now,
         updatedAt: now,
+        ...reconciliationUpdate,
       },
     },
     { session: mongoSession }
@@ -572,9 +588,6 @@ const processRefundEvent = async (
 
     return;
   }
-
-  const adminId =
-    metadata.adminId || payment.refundAdminId || null;
 
   if (adminId) {
     await getAuditCollection().insertOne(
