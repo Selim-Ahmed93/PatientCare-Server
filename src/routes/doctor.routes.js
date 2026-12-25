@@ -10,6 +10,10 @@ import {
   getPublicDoctorCatalog,
 } from "../controllers/doctor-catalog.controller.js";
 
+import {
+  getPublicDoctorDetails,
+} from "../controllers/public-doctor.controller.js";
+
 import { authenticate } from "../middlewares/auth.middleware.js";
 import { authorize } from "../middlewares/role.middleware.js";
 
@@ -32,28 +36,49 @@ const createDoctorRoutes = (auth) => {
     USER_ROLES.OPERATOR
   );
 
-  // Public doctor catalog — no authentication required.
+  // Public doctor catalog.
   router.get("/", getPublicDoctorCatalog);
 
-  // Protected doctor routes.
-  router.use(authenticate(auth), doctorAccess);
-
-  router.get("/me", getMyDoctorProfile);
-
-  router.post("/me", createMyDoctorProfile);
-
-  router.patch("/me", updateMyDoctorProfile);
+  // Protected doctor profile routes.
+  router.get(
+    "/me",
+    authenticate(auth),
+    doctorAccess,
+    getMyDoctorProfile
+  );
 
   router.post(
+    "/me",
+    authenticate(auth),
+    doctorAccess,
+    createMyDoctorProfile
+  );
+
+  router.patch(
+    "/me",
+    authenticate(auth),
+    doctorAccess,
+    updateMyDoctorProfile
+  );
+
+  // Protected verification routes.
+  router.post(
     "/me/verification-documents",
+    authenticate(auth),
+    doctorAccess,
     parseVerificationDocumentUpload,
     submitVerificationDocument
   );
 
   router.get(
     "/me/verification-status",
+    authenticate(auth),
+    doctorAccess,
     getMyVerificationStatus
   );
+
+  // Public doctor details.
+  router.get("/:doctorId", getPublicDoctorDetails);
 
   return router;
 };

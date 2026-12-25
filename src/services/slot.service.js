@@ -536,9 +536,63 @@ const getPublicSlots = async ({
       $unwind: "$doctor",
     },
     {
+      // Verify the linked BetterAuth user.
+      $lookup: {
+        from: "user",
+        let: {
+          doctorUserId: "$doctor.userId",
+        },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $eq: [
+                  {
+                    $toLower: {
+                      $toString: "$_id",
+                    },
+                  },
+                  {
+                    $toLower: "$$doctorUserId",
+                  },
+                ],
+              },
+              status: "ACTIVE",
+              role: "OPERATOR",
+            },
+          },
+          {
+            $project: {
+              _id: 1,
+            },
+          },
+          {
+            $limit: 1,
+          },
+        ],
+        as: "doctorUser",
+      },
+    },
+    {
+      $unwind: "$doctorUser",
+    },
+    {
+      // Verify the doctor's department.
+      $lookup: {
+        from: COLLECTIONS.DEPARTMENTS,
+        localField: "doctor.departmentId",
+        foreignField: "_id",
+        as: "doctorDepartment",
+      },
+    },
+    {
+      $unwind: "$doctorDepartment",
+    },
+    {
       $match: {
         "doctor.verificationStatus": "APPROVED",
         "doctor.accountStatus": "ACTIVE",
+        "doctorDepartment.isActive": true,
         ...(filters.departmentId
           ? {
               "doctor.departmentId":
@@ -638,7 +692,11 @@ export const getDoctorAvailableSlots = async (
   doctorId,
   filters
 ) => {
-  if (!ObjectId.isValid(doctorId)) {
+  if (
+    typeof doctorId !== "string" ||
+    !doctorId.trim() ||
+    doctorId.length > 100
+  ) {
     throw createError(
       "Invalid doctor ID.",
       400,
@@ -646,10 +704,20 @@ export const getDoctorAvailableSlots = async (
     );
   }
 
-  const doctorObjectId = new ObjectId(doctorId);
+  const doctorConditions = [
+    {
+      userId: doctorId,
+    },
+  ];
+
+  if (ObjectId.isValid(doctorId)) {
+    doctorConditions.push({
+      _id: new ObjectId(doctorId),
+    });
+  }
 
   const doctor = await getDoctorCollection().findOne({
-    _id: doctorObjectId,
+    $or: doctorConditions,
     verificationStatus: "APPROVED",
     accountStatus: "ACTIVE",
   });
@@ -663,7 +731,7 @@ export const getDoctorAvailableSlots = async (
   }
 
   return getPublicSlots({
-    doctorId: doctorObjectId,
+    doctorId: doctor._id,
     filters,
   });
 };

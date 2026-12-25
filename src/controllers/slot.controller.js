@@ -19,7 +19,6 @@ const sendError = (res, status, message) => {
 };
 
 const handleServiceError = (error, res, next) => {
-  // Known application errors.
   if (error.statusCode) {
     return sendError(
       res,
@@ -28,7 +27,6 @@ const handleServiceError = (error, res, next) => {
     );
   }
 
-  // MongoDB duplicate key.
   if (error.code === 11000) {
     return sendError(
       res,
@@ -37,7 +35,6 @@ const handleServiceError = (error, res, next) => {
     );
   }
 
-  // MongoDB transaction/write conflicts.
   if (
     error.code === 112 ||
     error.code === 244 ||
@@ -52,7 +49,6 @@ const handleServiceError = (error, res, next) => {
     );
   }
 
-  // MongoDB server unavailable.
   if (
     error.name === "MongoServerSelectionError" ||
     error.name === "MongoNetworkError" ||
@@ -65,7 +61,6 @@ const handleServiceError = (error, res, next) => {
     );
   }
 
-  // Pass unexpected errors to global error middleware.
   return next(error);
 };
 
@@ -203,7 +198,11 @@ export const listDoctorAvailableSlots = async (
   try {
     const { doctorId } = req.params;
 
-    if (!ObjectId.isValid(doctorId)) {
+    if (
+      typeof doctorId !== "string" ||
+      !doctorId.trim() ||
+      doctorId.length > 100
+    ) {
       return sendError(res, 400, "Invalid doctor ID.");
     }
 
