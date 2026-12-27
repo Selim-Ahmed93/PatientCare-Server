@@ -24,6 +24,65 @@ const createError = (message, statusCode = 400) => {
   return error;
 };
 
+const validatePagination = ({ page, limit, maxLimit }) => {
+  const safePage = Number(page);
+  const parsedLimit = Number(limit);
+
+  if (!Number.isSafeInteger(safePage) || safePage < 1) {
+    throw createError("Page must be a positive integer.", 400);
+  }
+
+  if (!Number.isSafeInteger(parsedLimit) || parsedLimit < 1) {
+    throw createError("Limit must be a positive integer.", 400);
+  }
+
+  return {
+    safePage,
+    safeLimit: Math.min(maxLimit, parsedLimit),
+  };
+};
+
+const validateDoctorActionReason = (action, reason) => {
+  if (action === "REJECT") {
+    if (typeof reason !== "string") {
+      throw createError("A rejection reason is required.", 400);
+    }
+
+    const normalizedReason = reason.trim();
+
+    if (normalizedReason.length < 3 || normalizedReason.length > 500) {
+      throw createError(
+        "Rejection reason must be between 3 and 500 characters.",
+        400
+      );
+    }
+
+    return normalizedReason;
+  }
+
+  if (action === "SUSPEND") {
+    if (reason === undefined || reason === null) {
+      return null;
+    }
+
+    if (typeof reason !== "string") {
+      throw createError("Suspension reason must be a string.", 400);
+    }
+
+    const normalizedReason = reason.trim();
+
+    if (normalizedReason.length > 500) {
+      throw createError(
+        "Suspension reason cannot exceed 500 characters.",
+        400
+      );
+    }
+
+    return normalizedReason || null;
+  }
+
+  return null;
+};
 const validateDoctorId = (doctorId) => {
   if (!ObjectId.isValid(doctorId)) {
     throw createError("Invalid doctor ID.", 400);
@@ -198,12 +257,18 @@ const hasVerifiedLegacyDoctorSuspension = async ({
   return latestUserAudit.after?.status === ACCOUNT_STATUS.ACTIVE;
 };
 
+
 export const getPendingDoctorApplications = async ({
   page = 1,
   limit = 10,
 } = {}) => {
-  const safePage = Math.max(1, Number(page) || 1);
-  const safeLimit = Math.min(50, Math.max(1, Number(limit) || 10));
+  const { safePage, safeLimit } = validatePagination({
+    page,
+    limit,
+    defaultPage: 1,
+    defaultLimit: 10,
+    maxLimit: 50,
+  });
 
   const filter = {
     verificationStatus: "PENDING",
@@ -250,6 +315,7 @@ export const getPendingDoctorApplications = async ({
     },
   };
 };
+
 
 export const getDoctorVerificationDetails = async (doctorId) => {
   const _id = validateDoctorId(doctorId);
@@ -310,6 +376,7 @@ const updateDoctorStatus = async ({
   action,
   reason,
 }) => {
+  const normalizedReason = validateDoctorActionReason(action, reason);
   const _id = validateDoctorId(doctorId);
   const client = getMongoClient();
   const session = client.startSession();
@@ -348,7 +415,7 @@ const updateDoctorStatus = async ({
       let nextUserStatus = user.status;
 
       switch (action) {
-        case "APPROVE":
+        case "APPROVE": {
           if (
             profile.verificationStatus !== "PENDING" ||
             profile.accountStatus !== ACCOUNT_STATUS.ACTIVE
@@ -381,19 +448,13 @@ const updateDoctorStatus = async ({
           };
 
           break;
+        }
 
-        case "REJECT":
+        case "REJECT": {
           if (profile.verificationStatus !== "PENDING") {
             throw createError(
               "Only pending applications can be rejected.",
               409
-            );
-          }
-
-          if (!reason || reason.trim().length < 3) {
-            throw createError(
-              "A rejection reason is required.",
-              400
             );
           }
 
@@ -405,7 +466,7 @@ const updateDoctorStatus = async ({
           profileUpdate = {
             verificationStatus: "REJECTED",
             isVerified: false,
-            rejectionReason: reason.trim(),
+            rejectionReason: normalizedReason,
             reviewedBy: adminId,
             reviewedAt: now,
             updatedAt: now,
@@ -416,8 +477,9 @@ const updateDoctorStatus = async ({
           };
 
           break;
+        }
 
-        case "SUSPEND":
+        case "SUSPEND": {
           if (
             profile.verificationStatus !== "APPROVED" ||
             profile.accountStatus !== ACCOUNT_STATUS.ACTIVE
@@ -436,7 +498,7 @@ const updateDoctorStatus = async ({
 
           profileUpdate = {
             accountStatus: ACCOUNT_STATUS.SUSPENDED,
-            suspensionReason: reason?.trim() || null,
+            suspensionReason: normalizedReason,
             suspendedBy: adminId,
             suspendedAt: now,
             doctorStatusSuspended: true,
@@ -450,8 +512,12 @@ const updateDoctorStatus = async ({
           };
 
           break;
+        }
+// Independent user suspension always blocks doctor reactivation.
+// Only a suspension created by the doctor-specific flow, including
+// audited legacy records, may reactivate its coupled user status.
 
-        case "REACTIVATE":
+        case "REACTIVATE": {
           if (
             profile.verificationStatus !== "APPROVED" ||
             profile.accountStatus !== ACCOUNT_STATUS.SUSPENDED
@@ -462,9 +528,6 @@ const updateDoctorStatus = async ({
             );
           }
 
-          // Independent user suspension always blocks doctor reactivation.
-          // Only a suspension created by the doctor-specific flow, including
-          // audited legacy records, may reactivate its coupled user status.
           let canReactivateCoupledSuspension =
             profile.doctorStatusSuspended === true;
 
@@ -514,6 +577,7 @@ const updateDoctorStatus = async ({
           };
 
           break;
+        }
 
         default:
           throw createError("Invalid doctor action.", 400);
@@ -538,15 +602,13 @@ const updateDoctorStatus = async ({
         );
       }
 
-      const userResult = userFilter
-        ? await users().updateOne(
-            userFilter,
-            {
-              $set: userUpdate,
-            },
-            { session }
-          )
-        : { matchedCount: 0 };
+      const userResult = await users().updateOne(
+        userFilter,
+        {
+          $set: userUpdate,
+        },
+        { session }
+      );
 
       if (userResult.matchedCount !== 1) {
         throw createError(
@@ -556,17 +618,15 @@ const updateDoctorStatus = async ({
       }
 
       const auditActions = {
-  APPROVE: "DOCTOR_APPROVED",
-  REJECT: "DOCTOR_REJECTED",
-  SUSPEND: "DOCTOR_SUSPENDED",
-  REACTIVATE: "DOCTOR_REACTIVATED",
-};
-
-const auditAction = auditActions[action];
+        APPROVE: "DOCTOR_APPROVED",
+        REJECT: "DOCTOR_REJECTED",
+        SUSPEND: "DOCTOR_SUSPENDED",
+        REACTIVATE: "DOCTOR_REACTIVATED",
+      };
 
       const auditLog = createAuditLog({
         adminId,
-        action: auditAction,
+        action: auditActions[action],
         doctorId: _id,
         before: {
           verificationStatus: profile.verificationStatus,
@@ -580,7 +640,7 @@ const auditAction = auditActions[action];
           role: nextRole,
           userStatus: nextUserStatus,
         },
-        reason,
+        reason: normalizedReason,
       });
 
       await auditLogs().insertOne(auditLog, { session });

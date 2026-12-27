@@ -291,7 +291,8 @@ export const createAppointment = async (
   }
 };
 
-// Get appointments belonging to the authenticated patient.
+
+// Get the authenticated patient's appointments with doctor summaries.
 export const getMyAppointments = async (
   patientId,
   filters = {}
@@ -311,12 +312,137 @@ export const getMyAppointments = async (
   const [total, appointments] = await Promise.all([
     collection.countDocuments(filter),
 
-    collection
-      .find(filter)
-      .sort({ createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(limit)
-      .toArray(),
+    collection.aggregate([
+      { $match: filter },
+
+      { $sort: { createdAt: -1 } },
+
+      { $skip: (page - 1) * limit },
+
+      { $limit: limit },
+
+      {
+        $lookup: {
+          from: COLLECTIONS.DOCTOR_PROFILES,
+          localField: "doctorId",
+          foreignField: "_id",
+          as: "doctorProfile",
+        },
+      },
+
+      {
+        $unwind: {
+          path: "$doctorProfile",
+          preserveNullAndEmptyArrays: true,
+        },
+      },
+
+      {
+        $lookup: {
+          from: "user",
+          let: {
+            doctorUserId: "$doctorProfile.userId",
+          },
+          pipeline: [
+            {
+              $match: {
+                $expr: {
+                  $eq: [
+                    { $toLower: { $toString: "$_id" } },
+                    { $toLower: "$$doctorUserId" },
+                  ],
+                },
+              },
+            },
+            {
+              $project: {
+                _id: 0,
+                name: 1,
+                image: 1,
+              },
+            },
+            { $limit: 1 },
+          ],
+          as: "doctorAccount",
+        },
+      },
+
+      {
+        $lookup: {
+          from: COLLECTIONS.DEPARTMENTS,
+          localField: "doctorProfile.departmentId",
+          foreignField: "_id",
+          as: "doctorDepartment",
+        },
+      },
+
+      {
+        $addFields: {
+          doctor: {
+            $cond: [
+              { $ne: ["$doctorProfile", null] },
+              {
+                id: "$doctorId",
+                name: {
+                  $ifNull: [
+                    { $arrayElemAt: ["$doctorAccount.name", 0] },
+                    "Doctor",
+                  ],
+                },
+                image: {
+                  $ifNull: [
+                    { $arrayElemAt: ["$doctorAccount.image", 0] },
+                    null,
+                  ],
+                },
+                professionalTitle: "$doctorProfile.professionalTitle",
+                specialization: "$doctorProfile.specialization",
+                department: {
+                  $cond: [
+                    {
+                      $gt: [
+                        { $size: "$doctorDepartment" },
+                        0,
+                      ],
+                    },
+                    {
+                      id: {
+                        $arrayElemAt: [
+                          "$doctorDepartment._id",
+                          0,
+                        ],
+                      },
+                      name: {
+                        $arrayElemAt: [
+                          "$doctorDepartment.name",
+                          0,
+                        ],
+                      },
+                      slug: {
+                        $arrayElemAt: [
+                          "$doctorDepartment.slug",
+                          0,
+                        ],
+                      },
+                    },
+                    null,
+                  ],
+                },
+              },
+              null,
+            ],
+          },
+        },
+      },
+
+      {
+        $project: {
+          doctorProfile: 0,
+          doctorAccount: 0,
+          doctorDepartment: 0,
+        },
+      },
+    ]).toArray(),
   ]);
 
   return {

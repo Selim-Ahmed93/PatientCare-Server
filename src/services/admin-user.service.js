@@ -19,6 +19,30 @@ const createError = (message, statusCode = 400) => {
   error.statusCode = statusCode;
   return error;
 };
+const validatePagination = ({
+  page,
+  limit,
+  defaultPage = 1,
+  defaultLimit = 20,
+  maxLimit = 100,
+} = {}) => {
+  const safePage = Number(page ?? defaultPage);
+  const parsedLimit = Number(limit ?? defaultLimit);
+
+  if (!Number.isSafeInteger(safePage) || safePage < 1) {
+    throw createError("Page must be a positive integer.", 400);
+  }
+
+  if (!Number.isSafeInteger(parsedLimit) || parsedLimit < 1) {
+    throw createError("Limit must be a positive integer.", 400);
+  }
+
+  return {
+    safePage,
+    safeLimit: Math.min(maxLimit, parsedLimit),
+  };
+};
+
 
 const validateId = (id) => {
   if (!ObjectId.isValid(id)) {
@@ -101,8 +125,19 @@ export const getAdminUsers = async ({
   status,
   search,
 } = {}) => {
-  const safePage = Math.max(1, Number(page) || 1);
-  const safeLimit = Math.min(100, Math.max(1, Number(limit) || 20));
+  const { safePage, safeLimit } = validatePagination({
+    page,
+    limit,
+    defaultPage: 1,
+    defaultLimit: 20,
+    maxLimit: 100,
+  });
+
+  const skip = (safePage - 1) * safeLimit;
+
+  if (!Number.isSafeInteger(skip)) {
+    throw createError("Page number is too large.", 400);
+  }
 
   const filter = {};
 
@@ -139,7 +174,7 @@ export const getAdminUsers = async ({
     users()
       .find(filter, { projection: userProjection })
       .sort({ createdAt: -1, _id: -1 })
-      .skip((safePage - 1) * safeLimit)
+      .skip(skip)
       .limit(safeLimit)
       .toArray(),
 
