@@ -23,9 +23,12 @@ export const createAuth = () => {
       maxPasswordLength: 128,
       autoSignIn: true,
     },
-      advanced: {
-  useSecureCookies: env.NODE_ENV === "production",
-},
+    advanced: {
+      useSecureCookies: env.NODE_ENV === "production",
+      ...(env.NODE_ENV === "production"
+        ? { defaultCookieAttributes: { sameSite: "none" } }
+        : {}),
+    },
     // Google OAuth Authentication
     socialProviders: {
       google: {
