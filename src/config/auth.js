@@ -25,9 +25,6 @@ export const createAuth = () => {
     },
     advanced: {
       useSecureCookies: env.NODE_ENV === "production",
-      ...(env.NODE_ENV === "production"
-        ? { defaultCookieAttributes: { sameSite: "none" } }
-        : {}),
     },
     // Google OAuth Authentication
     socialProviders: {
